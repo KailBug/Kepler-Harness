@@ -100,7 +100,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         await waitHealthy(BASE_URL)
         const statusRes = await fetch(`${BASE_URL}/api/v1/status`)
         const statusBody = await statusRes.json()
-        assert.deepEqual(statusBody.modules, ['runtime', 'api'])
+        assert.deepEqual(statusBody.modules, ['telemetry', 'runtime', 'gateway', 'api'])
 
         // 2. 启动真实 TS Kepler-Harness Worker（内核零改动，通过插件接入 keplerd）
         const app = new Context()
