@@ -134,7 +134,7 @@ export class KeplerWorker extends Service {
         renewTimer.unref?.()
 
         this.activeTasks++
-        try {
+        const run = async () => {
             const localEvents = task.events.map(fromProtoEvent)
             const session = this.ctx.sessions.restore(task.sessionId, localEvents)
             logger.info('executing task %s (session=%s, epoch=%s, events=%d)', task.taskId, task.sessionId, epoch.toString(), localEvents.length)
@@ -160,6 +160,21 @@ export class KeplerWorker extends Service {
                 }).catch(() => {})
             } else {
                 await this.client.completeTask({ taskId: task.taskId, leaseId, epoch })
+            }
+        }
+
+        try {
+            const telemetry = this.ctx.get('telemetry') as any
+            if (telemetry?.withTraceparent) {
+                await telemetry.withTraceparent(task.traceparent || undefined, 'kepler.worker.execute_task', {
+                    'kepler.worker_id': this.workerId,
+                    'kepler.session_id': task.sessionId,
+                    'kepler.task_id': task.taskId,
+                    'kepler.turn_id': task.turnId,
+                    'kepler.lease_epoch': Number(epoch),
+                }, run)
+            } else {
+                await run()
             }
         } catch (error) {
             if (leaseLost || isStaleEpochError(error)) {
