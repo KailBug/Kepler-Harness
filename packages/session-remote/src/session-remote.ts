@@ -62,12 +62,16 @@ export class RemoteSessionStore extends Service {
                 if (this.strict) throw new Error(`session "${session.id}" has no active Kepler lease`)
                 return next()
             }
-            const response = await this.client.appendEvents({
-                sessionId: session.id,
-                leaseId: lease.leaseId,
-                epoch: lease.epoch,
-                events: [toProtoEvent(event)],
-            })
+            const traceparent = (this.ctx.get('telemetry') as any)?.currentTraceparent?.()
+            const response = await this.client.appendEvents(
+                {
+                    sessionId: session.id,
+                    leaseId: lease.leaseId,
+                    epoch: lease.epoch,
+                    events: [toProtoEvent(event)],
+                },
+                traceparent ? { headers: { traceparent } } : undefined,
+            )
             event.seq = Number(response.lastSeq)
             return next()
         })
