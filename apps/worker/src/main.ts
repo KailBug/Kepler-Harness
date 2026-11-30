@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
 import * as deepseek from '@kepler/llm-deepseek'
 import RemoteSessionStore from '@kepler/session-remote'
+import TelemetryOtel from '@kepler/telemetry-otel'
 import McpTools from '@kepler/tools-mcp'
 import KeplerWorker from '@kepler/worker'
 
@@ -38,7 +39,11 @@ if (apiKey) {
     app.logger('worker-app').warn('未设置 DEEPSEEK_API_KEY，收到任务时将缺少模型适配器')
 }
 
-// 3. 托管模式插件：MCP 工具发现 + 远端持久化 + Worker 拉任务循环
+// 3. 托管模式插件：OpenTelemetry 追踪 + MCP 工具发现 + 远端持久化 + Worker 拉任务循环
+await app.plugin(TelemetryOtel, {
+    serviceName: env.KEPLER_OTEL_SERVICE_NAME ?? 'kepler-harness-worker',
+    otlpEndpoint: env.KEPLER_OTLP_ENDPOINT,
+})
 if (env.KEPLER_MCP_ENABLED !== 'false') {
     const mcpUrl = env.KEPLER_MCP_URL ?? `${keplerUrl.replace(/\/+$/, '')}/mcp`
     await app.plugin(McpTools, { url: mcpUrl })
