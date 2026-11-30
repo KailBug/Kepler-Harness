@@ -17,6 +17,7 @@ import { describe, it } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
 import RemoteSessionStore from '@kepler/session-remote'
+import TelemetryOtel from '@kepler/telemetry-otel'
 import McpTools from '@kepler/tools-mcp'
 import KeplerWorker from '@kepler/worker'
 
@@ -26,6 +27,8 @@ const DOCKER_CMD = process.env.KEPLER_DOCKER_CMD ?? (process.platform === 'win32
 const SANDBOX_RUNTIME = process.env.KEPLER_SANDBOX_RUNTIME ?? 'runsc'
 const HTTP_ADDR = process.env.KEPLER_W3_ADDR ?? '127.0.0.1:18081'
 const BASE_URL = `http://${HTTP_ADDR}`
+const OTLP_ENDPOINT = process.env.KEPLER_OTLP_ENDPOINT ?? ''
+const JAEGER_UI_URL = process.env.KEPLER_JAEGER_UI_URL ?? 'http://127.0.0.1:16686'
 const TOP_SECRET = 'kepler-w3-top-secret-9527'
 
 async function waitHealthy(url, timeoutMs = 10_000) {
@@ -125,6 +128,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
                 KEPLER_DOCKER_CMD: DOCKER_CMD,
                 KEPLER_SANDBOX_RUNTIME: SANDBOX_RUNTIME,
                 KEPLER_PROXY_TARGETS: proxyTargets,
+                ...(OTLP_ENDPOINT ? { KEPLER_OTLP_ENDPOINT: OTLP_ENDPOINT } : {}),
             },
             stdio: ['ignore', 'pipe', 'pipe'],
         })
@@ -138,13 +142,17 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
             throw new Error(`${err.message}\nkeplerd logs:\n${keplerdLogs.join('')}`)
         })
         const statusBody = await (await fetch(`${BASE_URL}/api/v1/status`)).json()
-        assert.deepEqual(statusBody.modules, ['runtime', 'gateway', 'api'])
+        assert.deepEqual(statusBody.modules, ['telemetry', 'runtime', 'gateway', 'api'])
 
-        // 3. 启动真实 TS Kepler-Harness Worker（通过 @kepler/tools-mcp 自动发现工具）
+        // 3. 启动真实 TS Kepler-Harness Worker（接入 TelemetryOtel + @kepler/tools-mcp）
         const app = new Context()
         t.after(() => app.fiber.dispose())
 
         await app.plugin(agentSpine, { persona: '你是 Kepler 助手。' })
+        await app.plugin(TelemetryOtel, {
+            serviceName: 'kepler-harness-worker',
+            otlpEndpoint: OTLP_ENDPOINT || undefined,
+        })
         await app.plugin(McpTools, { url: `${BASE_URL}/mcp` })
         assert.deepEqual(app.tools.list().map(tool => tool.name), ['http_proxy', 'python_exec'])
 
@@ -237,6 +245,8 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
             body: JSON.stringify({ text: '用 Python 算 1 到 100 的和' }),
         })
         assert.equal(m1.status, 202)
+        const m1Body = await m1.json()
+        assert.equal(m1Body.traceId?.length, 32)
         const turn1Frames = await turn1Done
         const turn1Events = turn1Frames.filter(f => f.event === 'event').map(f => f.data)
         const pySumResult = turn1Events.find(e => e.type === 'tool-result')
@@ -341,6 +351,50 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         for (const entry of entries) {
             const raw = JSON.stringify(entry)
             assert.ok(!raw.includes(TOP_SECRET), `审计日志不得泄露明文密钥: ${raw}`)
+        }
+
+        // ---- 验收 5（当配置 KEPLER_OTLP_ENDPOINT 时）：核对 Jaeger 单一 trace_id 贯穿 Go <-> TS <-> Go ----
+        if (OTLP_ENDPOINT) {
+            await app.telemetry.forceFlush()
+            const deadline = Date.now() + 8_000
+            let foundOps = new Set()
+            let foundServices = new Set()
+            while (Date.now() < deadline) {
+                const res = await fetch(`${JAEGER_UI_URL}/api/traces/${m1Body.traceId}`)
+                if (res.ok) {
+                    const body = await res.json()
+                    const traceData = body.data?.[0]
+                    if (traceData) {
+                        foundOps = new Set(traceData.spans.map(s => s.operationName))
+                        foundServices = new Set(Object.values(traceData.processes).map(p => p.serviceName))
+                        const expectedOps = [
+                            'kepler.session.send_message',
+                            'kepler.worker.acquire_task',
+                            'kepler.worker.execute_task',
+                            'gen_ai.chat',
+                            'gen_ai.execute_tool',
+                            'kepler.gateway.tool_call',
+                            'kepler.sandbox.exec',
+                        ]
+                        if (expectedOps.every(op => foundOps.has(op)) && foundServices.has('keplerd') && foundServices.has('kepler-harness-worker')) {
+                            break
+                        }
+                    }
+                }
+                await new Promise(r => setTimeout(r, 300))
+            }
+            for (const requiredOp of [
+                'kepler.session.send_message',
+                'kepler.worker.acquire_task',
+                'kepler.worker.execute_task',
+                'gen_ai.chat',
+                'gen_ai.execute_tool',
+                'kepler.gateway.tool_call',
+                'kepler.sandbox.exec',
+            ]) {
+                assert.ok(foundOps.has(requiredOp), `Jaeger trace ${m1Body.traceId} 缺少 Span "${requiredOp}"，实际：${[...foundOps].join(', ')}`)
+            }
+            assert.ok(foundServices.has('keplerd') && foundServices.has('kepler-harness-worker'), `Jaeger 应同时包含 Go 与 TS 服务，实际：${[...foundServices].join(', ')}`)
         }
     })
 })
