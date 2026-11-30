@@ -117,6 +117,10 @@ export class KeplerWorker extends Service {
 
         const unbindLease = this.ctx.remoteSession.bindLease(task.sessionId, { leaseId, epoch })
         let leaseLost = false
+        const ttlMs = Number(task.lease.expiresAtMs) - Date.now()
+        const effectiveRenewMs = ttlMs > 0
+            ? Math.min(this.renewIntervalMs, Math.max(300, Math.floor(ttlMs / 3)))
+            : this.renewIntervalMs
         const renewTimer = setInterval(async () => {
             if (taskAbort.signal.aborted) return
             try {
@@ -130,7 +134,7 @@ export class KeplerWorker extends Service {
                     logger.warn('renewLease failed for task %s: %s', task.taskId, error instanceof Error ? error.message : String(error))
                 }
             }
-        }, this.renewIntervalMs)
+        }, effectiveRenewMs)
         renewTimer.unref?.()
 
         this.activeTasks++
