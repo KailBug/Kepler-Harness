@@ -111,6 +111,8 @@ export class McpTools extends Service {
                     if (exec.sessionId) metaPayload.sessionId = exec.sessionId
                     if (exec.turnId) metaPayload.turnId = exec.turnId
                     if (exec.toolCallId) metaPayload.toolCallId = exec.toolCallId
+                    const traceparent = (this.ctx.get('telemetry') as any)?.currentTraceparent?.()
+                    if (traceparent) metaPayload.traceparent = traceparent
 
                     const result = await this.client.callTool({
                         name: remote.name,
