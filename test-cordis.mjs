@@ -10,7 +10,9 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { LeaseSchema, WorkerTaskSchema } from '@kepler/protocol/connect'
 import RemoteSessionStore, { fromProtoEvent, toProtoEvent } from '@kepler/session-remote'
 import SessionStore from '@kepler/session'
+import { InMemorySpanExporter } from '@opentelemetry/sdk-trace-base'
 import SystemPrompt from '@kepler/system-prompt'
+import TelemetryOtel from '@kepler/telemetry-otel'
 import ToolRuntime from '@kepler/tools'
 import McpTools from '@kepler/tools-mcp'
 import * as webserver from '@kepler/webserver'
@@ -716,5 +718,50 @@ describe('McpTools', () => {
         // 6. 卸载插件后自动从 ctx.tools 注销所有远端工具
         await mcpPlugin.dispose()
         assert.deepEqual(app.tools.list(), [])
+    })
+})
+
+describe('TelemetryOtel', () => {
+    it('从 W3C traceparent 继承同一 trace_id 贯穿 Worker -> gen_ai.chat -> gen_ai.execute_tool 并向下游透传', async t => {
+        const app = await createAgent(t)
+        const exporter = new InMemorySpanExporter()
+        await app.plugin(TelemetryOtel, { serviceName: 'kepler-harness-test', spanExporter: exporter })
+
+        const parentTraceId = '4bf92f3577b34da6a3ce929d0e0e4736'
+        const parentSpanId = '00f067aa0ba902b7'
+        const incomingTraceparent = `00-${parentTraceId}-${parentSpanId}-01`
+        let observedToolTraceparent = ''
+
+        app.tools.register({
+            ...addSchema,
+            execute: ({ a, b }) => {
+                observedToolTraceparent = app.telemetry.currentTraceparent() ?? ''
+                return String(a + b)
+            },
+        })
+        app.llm.registerAdapter('traced', {
+            async *stream({ messages }) {
+                if (messages.at(-1).role === 'user') return yield { type: 'tool-call', call: addCall }
+                yield { type: 'text', text: `sum=${messages.at(-1).content}` }
+            },
+        })
+
+        const session = app.sessions.create('trace-sess')
+        await app.telemetry.withTraceparent(incomingTraceparent, 'kepler.worker.execute_task', { 'kepler.session_id': 'trace-sess' }, async () => {
+            const res = await app.agentLoop.submit(session, '2 + 3')
+            assert.equal(res.text, 'sum=5')
+        })
+
+        const spans = exporter.getFinishedSpans()
+        const names = spans.map(s => s.name)
+        assert.ok(names.includes('kepler.worker.execute_task'), `missing task span: ${names}`)
+        assert.ok(names.includes('gen_ai.chat'), `missing llm span: ${names}`)
+        assert.ok(names.includes('gen_ai.execute_tool'), `missing tool span: ${names}`)
+        // 所有 Span 必须共享同一个来自 Go 侧的 parentTraceId
+        for (const span of spans) {
+            assert.equal(span.spanContext().traceId, parentTraceId)
+        }
+        // 工具内部拿到的 traceparent 也携带同一个 traceId，可继续传回 Go MCP Gateway
+        assert.ok(observedToolTraceparent.startsWith(`00-${parentTraceId}-`), `unexpected tool traceparent: ${observedToolTraceparent}`)
     })
 })
