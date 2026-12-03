@@ -611,6 +611,127 @@ describe('KeplerWorker', () => {
         assert.equal(toolRuns, 1)
         assert.equal(failed.length, 0)
     })
+
+    it('收到 RenewLease.cancelRequested 或 Heartbeat.cancelTaskIds 时触发 AbortController 中断工具与模型流', async t => {
+        const app = await createAgent(t)
+        let toolAborted = false
+        let toolStartedResolve
+        const toolStarted = new Promise(resolve => { toolStartedResolve = resolve })
+
+        app.tools.register({
+            name: 'slow_op',
+            description: '模拟长耗时工具',
+            parameters: { type: 'object', properties: {} },
+            execute: (_args, exec) => new Promise((resolve, reject) => {
+                toolStartedResolve()
+                const timer = setTimeout(() => resolve('should-not-finish'), 10_000)
+                exec.signal?.addEventListener('abort', () => {
+                    clearTimeout(timer)
+                    toolAborted = true
+                    reject(exec.signal.reason ?? new Error('aborted'))
+                }, { once: true })
+            }),
+        })
+        app.llm.registerAdapter('slow-tool-llm', {
+            async *stream({ messages }) {
+                if (messages.at(-1).role === 'user') {
+                    return yield { type: 'tool-call', call: { id: 'call-slow-1', name: 'slow_op', arguments: '{}' } }
+                }
+                yield { type: 'text', text: 'never' }
+            },
+        })
+
+        let seq = 1
+        let cancelFlag = false
+        const completed = []
+        const failed = []
+
+        const mockClient = {
+            async acquireTask() {
+                return {
+                    task: create(WorkerTaskSchema, {
+                        taskId: 'task-cancel-1',
+                        sessionId: 'sess-cancel-1',
+                        turnId: 'turn-cancel-1',
+                        agentId: 'default',
+                        lease: create(LeaseSchema, { leaseId: 'lease-c1', epoch: 1n, expiresAtMs: BigInt(Date.now() + 30_000) }),
+                        events: [toProtoEvent({ id: 'u1', seq: 1, sessionId: 'sess-cancel-1', turnId: 'turn-cancel-1', ts: 1, type: 'user', text: 'run slow' })],
+                    }),
+                }
+            },
+            async appendEvents(req) {
+                if (cancelFlag) throw new ConnectError('task is cancelled', Code.Canceled)
+                seq += req.events.length
+                return { lastSeq: BigInt(seq) }
+            },
+            async renewLease() {
+                return { cancelRequested: cancelFlag }
+            },
+            async heartbeat() {
+                return { cancelTaskIds: cancelFlag ? ['task-cancel-1'] : [] }
+            },
+            async completeTask(req) { completed.push(req); return {} },
+            async suspendTask() { return {} },
+            async failTask(req) { failed.push(req); return {} },
+        }
+
+        await app.plugin(RemoteSessionStore, { client: mockClient, strict: true })
+        await app.plugin(KeplerWorker, { workerId: 'w-cancel', renewIntervalMs: 50, autoStart: false })
+
+        const startAt = Date.now()
+        const runPromise = app.worker.runOnce()
+        await toolStarted
+        cancelFlag = true
+        await runPromise
+        const elapsedMs = Date.now() - startAt
+
+        assert.equal(toolAborted, true)
+        assert.ok(elapsedMs < 2000, `expected abort within 2s, took ${elapsedMs}ms`)
+        assert.equal(completed.length, 0)
+        assert.equal(failed.length, 0)
+
+        // 验证 Heartbeat.cancelTaskIds 也能独立触发中止（将 renewIntervalMs 设大，仅依赖 sendHeartbeat）
+        toolAborted = false
+        cancelFlag = false
+        let hbToolResolve
+        const hbToolStarted = new Promise(resolve => { hbToolResolve = resolve })
+        toolStartedResolve = hbToolResolve
+
+        const app2 = await createAgent(t)
+        app2.tools.register({
+            name: 'slow_op',
+            description: '模拟长耗时工具',
+            parameters: { type: 'object', properties: {} },
+            execute: (_args, exec) => new Promise((resolve, reject) => {
+                toolStartedResolve()
+                const timer = setTimeout(() => resolve('should-not-finish'), 10_000)
+                exec.signal?.addEventListener('abort', () => {
+                    clearTimeout(timer)
+                    toolAborted = true
+                    reject(exec.signal.reason ?? new Error('aborted'))
+                }, { once: true })
+            }),
+        })
+        app2.llm.registerAdapter('slow-tool-llm', {
+            async *stream({ messages }) {
+                if (messages.at(-1).role === 'user') {
+                    return yield { type: 'tool-call', call: { id: 'call-slow-2', name: 'slow_op', arguments: '{}' } }
+                }
+                yield { type: 'text', text: 'never' }
+            },
+        })
+        await app2.plugin(RemoteSessionStore, { client: mockClient, strict: true })
+        await app2.plugin(KeplerWorker, { workerId: 'w-cancel-hb', renewIntervalMs: 60_000, autoStart: false })
+
+        const hbRun = app2.worker.runOnce()
+        await hbToolStarted
+        cancelFlag = true
+        const cancelledIds = await app2.worker.sendHeartbeat()
+        await hbRun
+
+        assert.deepEqual(cancelledIds, ['task-cancel-1'])
+        assert.equal(toolAborted, true)
+    })
 })
 
 describe('McpTools', () => {
