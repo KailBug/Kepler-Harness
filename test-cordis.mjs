@@ -5,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
 import LlmRuntime from '@kepler/llm'
 import * as deepseek from '@kepler/llm-deepseek'
+import * as openai from '@kepler/llm-openai'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { LeaseSchema, WorkerTaskSchema } from '@kepler/protocol/connect'
@@ -425,6 +426,225 @@ describe('DeepSeek', () => {
         assert.ok(reply.trim())
         assert.equal(chunks.join(''), reply)
         assert.equal(session.deriveMessages().at(-1).content, reply)
+    })
+})
+
+describe('OpenAICompatible', () => {
+    function sseResponse(lines) {
+        const bytes = new TextEncoder().encode([...lines, 'data: [DONE]'].join('\n\n') + '\n\n')
+        return new Response(new ReadableStream({
+            start(controller) {
+                controller.enqueue(bytes)
+                controller.close()
+            },
+        }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
+    }
+
+    it('支持通用能力开关、免 apiKey、非流式 JSON、env 装配，且 DeepSeek 是其预设子类', async t => {
+        const dsAdapter = new deepseek.DeepSeekAdapter({ apiKey: 'ds-key' })
+        assert.ok(dsAdapter instanceof openai.OpenAICompatibleAdapter)
+        assert.equal(dsAdapter.config.capabilities.disableThinkingOnTools, true)
+
+        assert.deepEqual(
+            openai.openAIConfigFromEnv({ KEPLER_MOCKLLM_URL: 'http://127.0.0.1:8089/v1', KEPLER_MOCKLLM_SCENARIO: 'two-step-tools' }),
+            {
+                provider: 'mock',
+                label: 'MockLLM',
+                baseURL: 'http://127.0.0.1:8089/v1',
+                apiKey: undefined,
+                model: 'mock-two-step-tools',
+                headers: { 'X-Mock-Scenario': 'two-step-tools' },
+                capabilities: {
+                    streaming: true,
+                    toolCalling: true,
+                    disableThinkingOnTools: false,
+                    includeUsage: false,
+                    validateToolArguments: true,
+                },
+                retry: {
+                    maxRetries: undefined,
+                    baseDelayMs: undefined,
+                    maxDelayMs: undefined,
+                    retryOnProtocolError: false,
+                },
+                malformedSseMode: 'error',
+            },
+        )
+        assert.equal(openai.openAIConfigFromEnv({ LLM_PROVIDER: 'deepseek', OPENAI_BASE_URL: 'http://ignored' }), null)
+
+        const app = await createAgent(t, { provider: 'local-openai' })
+        await app.plugin(openai, {
+            provider: 'local-openai',
+            baseURL: 'http://127.0.0.1:11434/v1/',
+            model: 'qwen-local',
+            headers: { 'X-Custom-Tenant': 'demo' },
+            capabilities: { streaming: false, toolCalling: false },
+        })
+        app.tools.register({ ...addSchema, execute: ({ a, b }) => String(a + b) })
+        const session = app.sessions.create()
+
+        const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+            assert.equal(url, 'http://127.0.0.1:11434/v1/chat/completions')
+            assert.equal(init.headers.Authorization, undefined)
+            assert.equal(init.headers['X-Custom-Tenant'], 'demo')
+            const body = JSON.parse(init.body)
+            assert.equal(body.stream, false)
+            assert.equal(body.model, 'qwen-local')
+            assert.equal(body.tools, undefined)
+            assert.equal(body.thinking, undefined)
+            return new Response(JSON.stringify({
+                id: 'chatcmpl-local',
+                object: 'chat.completion',
+                choices: [{
+                    index: 0,
+                    message: { role: 'assistant', content: '非流式直出结果' },
+                    finish_reason: 'stop',
+                }],
+            }), { headers: { 'Content-Type': 'application/json' } })
+        })
+
+        assert.equal(await app.agentLoop.run(session, '你好'), '非流式直出结果')
+        assert.equal(fetchMock.mock.callCount(), 1)
+    })
+
+    it('429/5xx 按 Retry-After 与指数退避重试，且退避期间响应 AbortSignal 立即取消', async t => {
+        assert.equal(openai.parseRetryAfterMs('0'), 0)
+        assert.equal(openai.parseRetryAfterMs('1.5'), 1500)
+        const futureDate = new Date(Date.now() + 2000).toUTCString()
+        const dateDelta = openai.parseRetryAfterMs(futureDate, Date.now())
+        assert.ok(dateDelta !== null && dateDelta >= 500 && dateDelta <= 3000)
+        assert.equal(openai.parseRetryAfterMs('not-a-date'), null)
+
+        const app = await createAgent(t, { provider: 'openai' })
+        await app.plugin(openai, {
+            baseURL: 'https://mock.invalid/v1',
+            model: 'gpt-test',
+            retry: { maxRetries: 2, baseDelayMs: 20, maxDelayMs: 5000, jitterRatio: 0 },
+        })
+        const session = app.sessions.create()
+
+        let attempts = 0
+        const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+            attempts++
+            if (attempts === 1) {
+                return new Response('too many requests', { status: 429, headers: { 'Retry-After': '0.02' } })
+            }
+            if (attempts === 2) {
+                return new Response('temporary outage', { status: 503 })
+            }
+            return sseResponse(['data: {"choices":[{"delta":{"content":"重试成功"}}]}'])
+        })
+
+        assert.equal(await app.agentLoop.run(session, '触发退避重试'), '重试成功')
+        assert.equal(attempts, 3)
+
+        // 退避等待期间外部取消应立即中断，不阻塞等待 5 秒 Retry-After
+        fetchMock.mock.mockImplementation(async () => new Response('slow retry', {
+            status: 429,
+            headers: { 'Retry-After': '5' },
+        }))
+        const abort = new AbortController()
+        setTimeout(() => abort.abort(new Error('user cancelled during backoff')), 40)
+        const start = Date.now()
+        const cancelled = await app.agentLoop.submit(session, '退避中途取消', abort.signal)
+        assert.equal(cancelled.status, 'cancelled')
+        assert.ok(Date.now() - start < 1000, 'abort during Retry-After backoff should return quickly')
+    })
+
+    it('畸形 SSE JSON、skip 容错模式、截断工具入参拦截与 protocol error 重试', async t => {
+        // 1. 默认 error 模式：遇到坏 JSON 优雅失败且不崩溃
+        const app1 = await createAgent(t, { provider: 'openai' })
+        await app1.plugin(openai, {
+            baseURL: 'https://mock.invalid/v1',
+            model: 'gpt-test',
+            retry: { maxRetries: 0 },
+        })
+        const s1 = app1.sessions.create()
+        let toolRuns = 0
+        app1.tools.register({
+            ...addSchema,
+            execute: ({ a, b }) => {
+                toolRuns++
+                return String(a + b)
+            },
+        })
+
+        const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(
+            'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {"choices":[{"delta":{"content":"corrupt\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+        ))
+        await assert.rejects(
+            app1.agentLoop.run(s1, '坏 JSON'),
+            err => err instanceof openai.LlmProtocolError && err.code === 'malformed_json',
+        )
+        assert.equal(s1.log.at(-1).type, 'turn-ended')
+        assert.equal(s1.log.at(-1).status, 'failed')
+
+        // 2. 截断 tool_calls arguments：必须拦截并拒绝执行有副作用工具
+        fetchMock.mock.mockImplementation(async () => sseResponse([
+            'data: {"choices":[{"delta":{"content":"准备调工具"}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-trunc","function":{"name":"add","arguments":"{\\"a\\":2,\\"b\\":"}}]}}]}',
+        ]))
+        await assert.rejects(
+            app1.agentLoop.run(s1, '截断参数'),
+            err => err instanceof openai.LlmProtocolError && err.code === 'malformed_tool_args',
+        )
+        assert.equal(toolRuns, 0, 'corrupted tool_calls arguments must never execute the tool')
+
+        // 3. skip 模式：丢弃单个损坏帧后继续完成有效流
+        const app2 = await createAgent(t, { provider: 'openai' })
+        await app2.plugin(openai, {
+            baseURL: 'https://mock.invalid/v1',
+            model: 'gpt-test',
+            malformedSseMode: 'skip',
+            retry: { maxRetries: 0 },
+        })
+        fetchMock.mock.mockImplementation(async () => sseResponse([
+            'data: {"choices":[{"delta":{"content":"前半"}}]}',
+            'data: {corrupt-json-frame',
+            'data: {"choices":[{"delta":{"content":"后半"}}]}',
+        ]))
+        assert.equal(await app2.agentLoop.run(app2.sessions.create(), '跳过坏帧'), '前半后半')
+
+        // 4. retryOnProtocolError=true：产出任何 chunk 前遇坏帧可透明重试并成功
+        const app3 = await createAgent(t, { provider: 'openai' })
+        await app3.plugin(openai, {
+            baseURL: 'https://mock.invalid/v1',
+            model: 'gpt-test',
+            retry: { maxRetries: 1, baseDelayMs: 10, retryOnProtocolError: true, jitterRatio: 0 },
+        })
+        let protoAttempts = 0
+        fetchMock.mock.mockImplementation(async () => {
+            protoAttempts++
+            if (protoAttempts === 1) {
+                return new Response('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {broken\n\n')
+            }
+            return sseResponse(['data: {"choices":[{"delta":{"content":"坏帧重试恢复"}}]}'])
+        })
+        assert.equal(await app3.agentLoop.run(app3.sessions.create(), '坏帧重试'), '坏帧重试恢复')
+        assert.equal(protoAttempts, 2)
+    })
+
+    it('挂载 TelemetryOtel 时自动通过 HTTP traceparent 透传当前 Span 上下文', async t => {
+        const app = await createAgent(t, { provider: 'openai' })
+        const exporter = new InMemorySpanExporter()
+        await app.plugin(TelemetryOtel, { serviceName: 'openai-trace-test', spanExporter: exporter })
+        await app.plugin(openai, { baseURL: 'https://mock.invalid/v1', model: 'gpt-trace' })
+
+        const parentTraceId = '4bf92f3577b34da6a3ce929d0e0e4736'
+        const incomingTraceparent = `00-${parentTraceId}-00f067aa0ba902b7-01`
+        let sentTraceparent = ''
+
+        t.mock.method(globalThis, 'fetch', async (_url, init) => {
+            sentTraceparent = init.headers.traceparent ?? ''
+            return sseResponse(['data: {"choices":[{"delta":{"content":"traced"}}]}'])
+        })
+
+        const reply = await app.telemetry.withTraceparent(incomingTraceparent, 'test.root', {}, () =>
+            app.agentLoop.run(app.sessions.create(), 'trace'),
+        )
+        assert.equal(reply, 'traced')
+        assert.match(sentTraceparent, new RegExp(`^00-${parentTraceId}-[0-9a-f]{16}-01$`))
     })
 })
 
