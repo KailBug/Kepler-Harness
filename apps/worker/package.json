@@ -9,6 +9,7 @@
     "dependencies": {
         "@kepler/agent-spine": "0.1.0",
         "@kepler/llm-deepseek": "0.1.0",
+        "@kepler/llm-openai": "0.1.0",
         "@kepler/session-remote": "0.1.0",
         "@kepler/telemetry-otel": "0.1.0",
         "@kepler/tools-mcp": "0.1.0",
