@@ -11,6 +11,8 @@ export interface ToolExecution {
     turnId?: string
     // 人工审批通过后恢复执行时为 true，策略插件可据此放行
     approved?: boolean
+    // 取消信号：由 AgentLoop / KeplerWorker 透传，供本地工具与 MCP 远端工具及时中止
+    signal?: AbortSignal
 }
 
 export interface ToolDefinition extends ToolSchema {
@@ -94,10 +96,12 @@ export class ToolRuntime extends Service {
             result = { content: `已拦截：${decision.reason ?? '不允许调用'} ${exec.name}`, isError: true }
         } else {
             result = await this.ctx.waterfall('tools/execute', exec, async () => {
+                exec.signal?.throwIfAborted()
                 if (!tool) return { content: `没有这个工具：${exec.name}`, isError: true }
                 try {
                     return { content: await tool.execute(exec.args, exec) }
                 } catch (error) {
+                    if (exec.signal?.aborted) throw error
                     const message = error instanceof Error ? error.message : String(error)
                     return { content: `工具出错：${message}`, isError: true }
                 }
