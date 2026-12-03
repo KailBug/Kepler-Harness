@@ -29,13 +29,19 @@ function toWireMessage(message: Message) {
 }
 
 // DeepSeek 每条 data 行是一段 JSON，网络分块可能落在行内或 UTF-8 字符中间。
-async function* readEvents(body: ReadableStream<Uint8Array>) {
+async function* readEvents(body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
     const reader = body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+    const onAbort = () => {
+        reader.cancel(signal?.reason).catch(() => {})
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
     try {
         while (true) {
+            signal?.throwIfAborted()
             const { value, done } = await reader.read()
+            signal?.throwIfAborted()
             buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
             const lines = buffer.split('\n')
             buffer = done ? '' : lines.pop()!
@@ -48,6 +54,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>) {
             if (done) throw new Error('DeepSeek stream ended before [DONE]')
         }
     } finally {
+        signal?.removeEventListener('abort', onAbort)
         try {
             await reader.cancel()
         } finally {
@@ -89,7 +96,7 @@ export class DeepSeekAdapter implements LlmAdapter {
         if (!response.body) throw new Error('DeepSeek API returned an empty response body')
 
         const calls = new Map<number, ToolCall>()
-        for await (const event of readEvents(response.body)) {
+        for await (const event of readEvents(response.body, options.signal)) {
             if (event.error) throw new Error(`DeepSeek stream: ${event.error.message ?? 'unknown error'}`)
             const choice = event.choices?.[0]
             const delta = choice?.delta
