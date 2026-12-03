@@ -11,6 +11,7 @@
     "dependencies": {
         "@kepler/agent-spine": "0.1.0",
         "@kepler/llm-deepseek": "0.1.0",
+        "@kepler/llm-openai": "0.1.0",
         "@kepler/protocol": "0.1.0",
         "@kepler/webserver": "0.1.0",
         "react": "^19.0.0",
