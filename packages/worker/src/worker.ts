@@ -35,6 +35,10 @@ function isStaleEpochError(error: unknown): boolean {
     return error instanceof ConnectError && error.code === Code.FailedPrecondition
 }
 
+function isTaskCancelledError(error: unknown): boolean {
+    return error instanceof ConnectError && error.code === Code.Canceled
+}
+
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
     if (signal.aborted) return resolve()
     const timer = setTimeout(resolve, ms)
@@ -55,6 +59,7 @@ export class KeplerWorker extends Service {
     private renewIntervalMs: number
     private errorBackoffMs: number
     private activeTasks = 0
+    private activeTaskCancels = new Map<string, () => void>()
     private loopAbort = new AbortController()
     private loopDone: Promise<void> = Promise.resolve()
 
@@ -65,7 +70,7 @@ export class KeplerWorker extends Service {
         this.version = config.version ?? '0.1.0'
         this.capabilities = config.capabilities ?? ['default']
         this.waitTimeoutMs = config.waitTimeoutMs ?? 15_000
-        this.renewIntervalMs = config.renewIntervalMs ?? 5_000
+        this.renewIntervalMs = config.renewIntervalMs ?? 2_000
         this.errorBackoffMs = config.errorBackoffMs ?? 1_000
 
         if (config.autoStart !== false) {
@@ -94,6 +99,18 @@ export class KeplerWorker extends Service {
         return Number(resp.heartbeatIntervalMs) || 10_000
     }
 
+    async sendHeartbeat(): Promise<string[]> {
+        const resp = await this.client.heartbeat({
+            workerId: this.workerId,
+            activeTasks: this.activeTasks,
+        })
+        const cancelIds = resp.cancelTaskIds ?? []
+        for (const taskId of cancelIds) {
+            this.activeTaskCancels.get(taskId)?.()
+        }
+        return cancelIds
+    }
+
     // 拉取并执行单个任务；没有任务返回 false，执行了一个任务返回 true。
     async runOnce(signal?: AbortSignal): Promise<boolean> {
         const resp = await this.client.acquireTask({
@@ -117,6 +134,15 @@ export class KeplerWorker extends Service {
 
         const unbindLease = this.ctx.remoteSession.bindLease(task.sessionId, { leaseId, epoch })
         let leaseLost = false
+        let cancelledByServer = false
+        const triggerServerCancel = (reason: unknown) => {
+            if (cancelledByServer) return
+            cancelledByServer = true
+            logger.info('cancel requested for task %s (epoch=%s), aborting', task.taskId, epoch.toString())
+            taskAbort.abort(reason)
+        }
+        this.activeTaskCancels.set(task.taskId, () => triggerServerCancel(new Error('task cancelled by server')))
+
         const ttlMs = Number(task.lease.expiresAtMs) - Date.now()
         const effectiveRenewMs = ttlMs > 0
             ? Math.min(this.renewIntervalMs, Math.max(300, Math.floor(ttlMs / 3)))
@@ -124,9 +150,14 @@ export class KeplerWorker extends Service {
         const renewTimer = setInterval(async () => {
             if (taskAbort.signal.aborted) return
             try {
-                await this.client.renewLease({ taskId: task.taskId, leaseId, epoch })
+                const renewResp = await this.client.renewLease({ taskId: task.taskId, leaseId, epoch })
+                if (renewResp.cancelRequested) {
+                    triggerServerCancel(new Error('task cancelled by server'))
+                }
             } catch (error) {
-                if (isStaleEpochError(error)) {
+                if (isTaskCancelledError(error)) {
+                    triggerServerCancel(error)
+                } else if (isStaleEpochError(error)) {
                     leaseLost = true
                     logger.warn('lease lost for task %s (epoch=%s), aborting', task.taskId, epoch.toString())
                     taskAbort.abort(error)
@@ -144,7 +175,7 @@ export class KeplerWorker extends Service {
             logger.info('executing task %s (session=%s, epoch=%s, events=%d)', task.taskId, task.sessionId, epoch.toString(), localEvents.length)
 
             const result = await this.ctx.agentLoop.resume(session, taskAbort.signal)
-            if (leaseLost) return
+            if (leaseLost || cancelledByServer) return
 
             if (result.status === 'suspended') {
                 const pending = session.pendingApprovals().at(-1)
@@ -159,8 +190,8 @@ export class KeplerWorker extends Service {
                     taskId: task.taskId,
                     leaseId,
                     epoch,
-                    error: 'cancelled',
-                    retryable: false,
+                    error: 'worker cancelled locally',
+                    retryable: Boolean(parentSignal?.aborted),
                 }).catch(() => {})
             } else {
                 await this.client.completeTask({ taskId: task.taskId, leaseId, epoch })
@@ -181,6 +212,10 @@ export class KeplerWorker extends Service {
                 await run()
             }
         } catch (error) {
+            if (cancelledByServer || isTaskCancelledError(error)) {
+                logger.info('task %s stopped after cancellation', task.taskId)
+                return
+            }
             if (leaseLost || isStaleEpochError(error)) {
                 logger.warn('task %s aborted due to stale lease epoch', task.taskId)
                 return
@@ -196,6 +231,7 @@ export class KeplerWorker extends Service {
             }).catch(() => {})
         } finally {
             this.activeTasks--
+            this.activeTaskCancels.delete(task.taskId)
             clearInterval(renewTimer)
             unbindLease()
             parentSignal?.removeEventListener('abort', onParentAbort)
@@ -211,7 +247,7 @@ export class KeplerWorker extends Service {
                 const intervalMs = await this.register()
                 logger.info('registered worker %s with Kepler (heartbeat=%dms)', this.workerId, intervalMs)
                 heartbeatTimer = setInterval(() => {
-                    this.client.heartbeat({ workerId: this.workerId, activeTasks: this.activeTasks }).catch(() => {})
+                    this.sendHeartbeat().catch(() => {})
                 }, intervalMs)
                 heartbeatTimer.unref?.()
                 break
