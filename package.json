@@ -8,6 +8,7 @@
     "test:e2e": "node ./test-e2e-kepler.mjs",
     "test:e2e:w3": "node ./test-e2e-w3.mjs",
     "test:e2e:failover": "node ./test-e2e-failover.mjs",
+    "test:e2e:cancel": "node ./test-e2e-cancel.mjs",
     "test:deepseek": "node --env-file=.env --test --test-name-pattern=真实.API ./test-cordis.mjs",
     "dev:web": "npm run dev -w @kepler/web",
     "build:web": "npm run build -w @kepler/web",
