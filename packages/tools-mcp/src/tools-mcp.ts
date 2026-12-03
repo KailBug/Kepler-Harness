@@ -118,11 +118,17 @@ export class McpTools extends Service {
                     const traceparent = (this.ctx.get('telemetry') as any)?.currentTraceparent?.()
                     if (traceparent) metaPayload.traceparent = traceparent
 
-                    const result = await this.client.callTool({
-                        name: remote.name,
-                        arguments: (args && typeof args === 'object' && !Array.isArray(args)) ? args : {},
-                        ...(Object.keys(metaPayload).length ? { _meta: metaPayload } : {}),
-                    })
+                    exec.signal?.throwIfAborted()
+                    const result = await this.client.callTool(
+                        {
+                            name: remote.name,
+                            arguments: (args && typeof args === 'object' && !Array.isArray(args)) ? args : {},
+                            ...(Object.keys(metaPayload).length ? { _meta: metaPayload } : {}),
+                        },
+                        undefined,
+                        exec.signal ? { signal: exec.signal } : undefined,
+                    )
+                    exec.signal?.throwIfAborted()
 
                     const text = extractToolText(result)
                     if ('isError' in result && result.isError) {
