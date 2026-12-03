@@ -117,6 +117,7 @@ export class AgentLoop extends Service {
                         calls.push(chunk.call)
                     }
                 }
+                signal?.throwIfAborted()
 
                 // Write-Ahead：带 toolCalls 的 assistant 事件必须先持久化成功，再执行任何工具
                 await session.append({ type: 'assistant', text, toolCalls: calls.length ? calls : undefined }, turnId)
@@ -184,7 +185,9 @@ export class AgentLoop extends Service {
                 toolCallId: call.id,
                 turnId,
                 approved: Boolean(resolution?.approved),
+                signal,
             })
+            signal?.throwIfAborted()
             if (result.suspended) {
                 await session.append({
                     type: 'approval-requested',
