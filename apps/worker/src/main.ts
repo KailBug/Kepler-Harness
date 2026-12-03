@@ -3,11 +3,14 @@
 //   npm run start:worker
 //
 // 环境变量：KEPLER_URL（默认 http://127.0.0.1:8080）、KEPLER_WORKER_ID、
+//           LLM_PROVIDER（openai|mock|deepseek）、
+//           OPENAI_BASE_URL / KEPLER_MOCKLLM_URL、OPENAI_API_KEY、OPENAI_MODEL、KEPLER_MOCKLLM_SCENARIO、
 //           DEEPSEEK_API_KEY、DEEPSEEK_BASE_URL、DEEPSEEK_MODEL
 
 import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
 import * as deepseek from '@kepler/llm-deepseek'
+import * as openai from '@kepler/llm-openai'
 import RemoteSessionStore from '@kepler/session-remote'
 import TelemetryOtel from '@kepler/telemetry-otel'
 import McpTools from '@kepler/tools-mcp'
@@ -25,18 +28,28 @@ app.logger.exporter({
 })
 
 const keplerUrl = env.KEPLER_URL ?? 'http://127.0.0.1:8080'
-const apiKey = env.DEEPSEEK_API_KEY?.trim()
+const openAIConfig = openai.openAIConfigFromEnv(env)
+const deepseekApiKey = env.DEEPSEEK_API_KEY?.trim()
+const activeProvider = openAIConfig ? (openAIConfig.provider ?? 'openai') : (deepseekApiKey ? 'deepseek' : undefined)
 
 // 1. 核心套件（与独立模式完全一致，内核代码一行不改）
 await app.plugin(agentSpine, {
-    agent: apiKey ? { provider: 'deepseek' } : {},
+    agent: activeProvider ? { provider: activeProvider } : {},
 })
 
-// 2. 模型适配器
-if (apiKey) {
-    await app.plugin(deepseek, { apiKey, baseURL: env.DEEPSEEK_BASE_URL, model: env.DEEPSEEK_MODEL })
+// 2. 模型适配器（支持通用 OpenAI 兼容 / Mock LLM 端点与 DeepSeek 预设）
+if (openAIConfig) {
+    await app.plugin(openai, openAIConfig)
+    app.logger('worker-app').info(
+        '已启用 OpenAI 兼容适配器：provider=%s, baseURL=%s, model=%s',
+        openAIConfig.provider ?? 'openai',
+        openAIConfig.baseURL,
+        openAIConfig.model,
+    )
+} else if (deepseekApiKey) {
+    await app.plugin(deepseek, { apiKey: deepseekApiKey, baseURL: env.DEEPSEEK_BASE_URL, model: env.DEEPSEEK_MODEL })
 } else {
-    app.logger('worker-app').warn('未设置 DEEPSEEK_API_KEY，收到任务时将缺少模型适配器')
+    app.logger('worker-app').warn('未设置 OPENAI_BASE_URL / KEPLER_MOCKLLM_URL / DEEPSEEK_API_KEY，收到任务时将缺少模型适配器')
 }
 
 // 3. 托管模式插件：OpenTelemetry 追踪 + MCP 工具发现 + 远端持久化 + Worker 拉任务循环
