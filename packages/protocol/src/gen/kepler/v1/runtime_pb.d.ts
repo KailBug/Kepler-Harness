@@ -163,6 +163,12 @@ export declare const HeartbeatRequestSchema: GenMessage<HeartbeatRequest>;
  * @generated from message kepler.v1.HeartbeatResponse
  */
 export declare type HeartbeatResponse = Message<"kepler.v1.HeartbeatResponse"> & {
+  /**
+   * 已被取消、需要该 Worker 立即中止执行的任务 ID 列表
+   *
+   * @generated from field: repeated string cancel_task_ids = 1;
+   */
+  cancelTaskIds: string[];
 };
 
 /**
@@ -251,6 +257,13 @@ export declare type RenewLeaseResponse = Message<"kepler.v1.RenewLeaseResponse">
    * @generated from field: kepler.v1.Lease lease = 1;
    */
   lease?: Lease | undefined;
+
+  /**
+   * 当任务或所属会话已被取消时为 true，Worker 收到后应立即触发 AbortController 中止执行
+   *
+   * @generated from field: bool cancel_requested = 2;
+   */
+  cancelRequested: boolean;
 };
 
 /**
@@ -657,6 +670,11 @@ export declare type CancelSessionRequest = Message<"kepler.v1.CancelSessionReque
    * @generated from field: string session_id = 1;
    */
   sessionId: string;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
 };
 
 /**
@@ -676,6 +694,39 @@ export declare type CancelSessionResponse = Message<"kepler.v1.CancelSessionResp
  * Use `create(CancelSessionResponseSchema)` to create a new message.
  */
 export declare const CancelSessionResponseSchema: GenMessage<CancelSessionResponse>;
+
+/**
+ * @generated from message kepler.v1.CancelTaskRequest
+ */
+export declare type CancelTaskRequest = Message<"kepler.v1.CancelTaskRequest"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message kepler.v1.CancelTaskRequest.
+ * Use `create(CancelTaskRequestSchema)` to create a new message.
+ */
+export declare const CancelTaskRequestSchema: GenMessage<CancelTaskRequest>;
+
+/**
+ * @generated from message kepler.v1.CancelTaskResponse
+ */
+export declare type CancelTaskResponse = Message<"kepler.v1.CancelTaskResponse"> & {
+};
+
+/**
+ * Describes the message kepler.v1.CancelTaskResponse.
+ * Use `create(CancelTaskResponseSchema)` to create a new message.
+ */
+export declare const CancelTaskResponseSchema: GenMessage<CancelTaskResponse>;
 
 /**
  * @generated from message kepler.v1.StreamEventsRequest
@@ -915,6 +966,14 @@ export declare const SessionService: GenService<{
     methodKind: "unary";
     input: typeof CancelSessionRequestSchema;
     output: typeof CancelSessionResponseSchema;
+  },
+  /**
+   * @generated from rpc kepler.v1.SessionService.CancelTask
+   */
+  cancelTask: {
+    methodKind: "unary";
+    input: typeof CancelTaskRequestSchema;
+    output: typeof CancelTaskResponseSchema;
   },
   /**
    * @generated from rpc kepler.v1.SessionService.StreamEvents
