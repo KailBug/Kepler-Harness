@@ -111,6 +111,10 @@ export class McpTools extends Service {
                     if (exec.sessionId) metaPayload.sessionId = exec.sessionId
                     if (exec.turnId) metaPayload.turnId = exec.turnId
                     if (exec.toolCallId) metaPayload.toolCallId = exec.toolCallId
+                    const leaseEpoch = exec.sessionId
+                        ? (this.ctx.get('remoteSession') as any)?.getLease?.(exec.sessionId)?.epoch
+                        : undefined
+                    if (leaseEpoch !== undefined) metaPayload.leaseEpoch = Number(leaseEpoch)
                     const traceparent = (this.ctx.get('telemetry') as any)?.currentTraceparent?.()
                     if (traceparent) metaPayload.traceparent = traceparent
 

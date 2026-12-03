@@ -710,10 +710,15 @@ describe('McpTools', () => {
         assert.equal(receivedCalls.length, 1)
 
         await s2.append({ type: 'approval-resolved', toolCallId: 'call-danger-1', approved: true }, r2.turnId)
+        app.provide('remoteSession')
+        app.set('remoteSession', {
+            getLease: (sid) => sid === 'sess-mcp-2' ? { leaseId: 'lease-2', epoch: 7n } : undefined,
+        })
         const r2Done = await app.agentLoop.resume(s2)
         assert.equal(r2Done.status, 'completed')
         assert.equal(receivedCalls.length, 2)
         assert.equal(receivedCalls[1]._meta.idempotencyKey, 'sess-mcp-2:call-danger-1')
+        assert.equal(receivedCalls[1]._meta.leaseEpoch, 7)
 
         // 6. 卸载插件后自动从 ctx.tools 注销所有远端工具
         await mcpPlugin.dispose()
