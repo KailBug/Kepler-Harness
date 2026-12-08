@@ -1,4 +1,4 @@
-// 极简 HTTP 工具：路由匹配、JSON 读写、静态文件。只依赖 node:http，不引第三方框架。
+// Minimal HTTP utilities: route matching, JSON I/O, static files. Built only on node:http with zero third-party frameworks.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
@@ -54,14 +54,14 @@ type Handler = (req: IncomingMessage, res: ServerResponse, params: string[], url
 export class Router {
     private routes: { method: string; pattern: RegExp; handler: Handler }[] = []
 
-    // pattern 里的 :name 段会被捕获，按顺序作为 params 传给 handler
+    // :name segments in the pattern are captured and passed in order as params to the handler
     add(method: string, path: string, handler: Handler) {
         const source = path.replace(/:[a-zA-Z]+/g, '([^/]+)')
         this.routes.push({ method, pattern: new RegExp(`^${source}$`), handler })
         return this
     }
 
-    // 返回 false 表示没有匹配的 API 路由
+    // Returns false when no API route matches
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
         let pathMatched = false
         for (const route of this.routes) {
@@ -89,7 +89,7 @@ const MIME: Record<string, string> = {
     '.woff2': 'font/woff2',
 }
 
-// 单页应用的静态文件服务：找不到的路径一律回退到 index.html，交给前端路由。
+// Static file server for SPAs: unmatched paths fall back to index.html for client-side routing.
 export async function serveStatic(res: ServerResponse, root: string, pathname: string) {
     const base = resolve(root)
     let file = resolve(join(base, normalize(decodeURIComponent(pathname))))
