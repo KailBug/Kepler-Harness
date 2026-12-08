@@ -1,5 +1,5 @@
-// OpenTelemetry 可观测性插件：通过 Cordis waterfall 零侵入追踪 LLM 与工具调用，
-// 配合 AsyncLocalStorage 维持异步调用链上下文，实现 Go Runtime -> TS Harness -> Go MCP Gateway 单一 trace_id 贯通。
+// OpenTelemetry observability plugin: non-intrusively traces LLM and tool calls via Cordis waterfalls,
+// using AsyncLocalStorage to maintain async call-chain context for a single unified trace_id across Go Runtime -> TS Harness -> Go MCP Gateway.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import { context as otelContext, propagation, SpanStatusCode, trace, type Attributes, type Span, type Tracer } from '@opentelemetry/api'
@@ -13,9 +13,9 @@ import type {} from '@kepler/tools'
 
 export interface Config {
     serviceName?: string
-    // OTLP HTTP 地址，例如 http://127.0.0.1:4318（未配置时不导出到网络，但仍维持 W3C traceparent 透传）
+    // OTLP HTTP endpoint, e.g. http://127.0.0.1:4318 (when unset, spans are not exported over the network, while W3C traceparent propagation remains active)
     otlpEndpoint?: string
-    // 单测可直接注入 InMemorySpanExporter
+    // Unit tests can inject an InMemorySpanExporter directly
     spanExporter?: SpanExporter
 }
 
@@ -75,7 +75,7 @@ export class TelemetryOtel extends Service implements TelemetryService {
         })
         this.tracer = this.provider.getTracer('kepler.harness')
 
-        // 1. 包装 LLM 流式调用 -> gen_ai.chat Span（遵循 OpenTelemetry GenAI 语义规范）
+        // 1. Wrap LLM streaming calls -> gen_ai.chat Span (following OpenTelemetry GenAI semantic conventions)
         ctx.on('llm/stream', (options, next) => {
             const parentCtx = otelContext.active()
             const span = this.tracer.startSpan('gen_ai.chat', {
@@ -91,7 +91,7 @@ export class TelemetryOtel extends Service implements TelemetryService {
             return traceAsyncIterable(stream, span, spanCtx)
         })
 
-        // 2. 包装工具执行 -> gen_ai.execute_tool Span，并维持子上下文以便 tools-mcp 透传 traceparent
+        // 2. Wrap tool executions -> gen_ai.execute_tool Span, preserving child context so tools-mcp can propagate traceparent
         ctx.on('tools/execute', async (exec, next) => {
             const parentCtx = otelContext.active()
             const span = this.tracer.startSpan('gen_ai.execute_tool', {
@@ -122,7 +122,7 @@ export class TelemetryOtel extends Service implements TelemetryService {
         })
     }
 
-    // 从 Go Runtime 下发的 W3C traceparent 恢复父级上下文，在子 Span 内执行异步任务。
+    // Restores parent context from the W3C traceparent dispatched by Go Runtime and runs the async task inside a child Span.
     async withTraceparent<T>(
         traceparent: string | undefined,
         spanName: string,
@@ -144,7 +144,7 @@ export class TelemetryOtel extends Service implements TelemetryService {
         }
     }
 
-    // 导出当前活跃 Span 的 W3C traceparent，供 tools-mcp / session-remote 传回 Go 底座。
+    // Exports the W3C traceparent of the currently active Span for tools-mcp / session-remote to propagate back to the Go control plane.
     currentTraceparent(): string | undefined {
         const carrier: Record<string, string> = {}
         propagation.inject(otelContext.active(), carrier)
