@@ -21,7 +21,7 @@ export declare type Lease = Message<"kepler.v1.Lease"> & {
   leaseId: string;
 
   /**
-   * 单调递增的租约代际号（fencing token），所有写入必须携带并严格匹配
+   * Monotonically increasing lease generation number (fencing token); all writes must carry and strictly match it
    *
    * @generated from field: int64 epoch = 2;
    */
@@ -69,14 +69,14 @@ export declare type WorkerTask = Message<"kepler.v1.WorkerTask"> & {
   lease?: Lease | undefined;
 
   /**
-   * 该会话的完整历史事件，用于 Harness 通过 sessions.restore 恢复状态后 resume
+   * Complete historical events for this session, used by Harness to restore state via sessions.restore before resuming
    *
    * @generated from field: repeated kepler.v1.SessionEvent events = 6;
    */
   events: SessionEvent[];
 
   /**
-   * 全链路追踪上下文（W3C traceparent）
+   * End-to-end distributed tracing context (W3C traceparent)
    *
    * @generated from field: string traceparent = 7;
    */
@@ -164,7 +164,7 @@ export declare const HeartbeatRequestSchema: GenMessage<HeartbeatRequest>;
  */
 export declare type HeartbeatResponse = Message<"kepler.v1.HeartbeatResponse"> & {
   /**
-   * 已被取消、需要该 Worker 立即中止执行的任务 ID 列表
+   * List of cancelled task IDs that this Worker must immediately abort
    *
    * @generated from field: repeated string cancel_task_ids = 1;
    */
@@ -192,7 +192,7 @@ export declare type AcquireTaskRequest = Message<"kepler.v1.AcquireTaskRequest">
   capabilities: string[];
 
   /**
-   * 长轮询等待超时时间（毫秒）
+   * Long-polling wait timeout in milliseconds
    *
    * @generated from field: int32 wait_timeout_ms = 3;
    */
@@ -210,7 +210,7 @@ export declare const AcquireTaskRequestSchema: GenMessage<AcquireTaskRequest>;
  */
 export declare type AcquireTaskResponse = Message<"kepler.v1.AcquireTaskResponse"> & {
   /**
-   * 若超时无任务则为空
+   * Empty if no task is available before timeout
    *
    * @generated from field: kepler.v1.WorkerTask task = 1;
    */
@@ -259,7 +259,7 @@ export declare type RenewLeaseResponse = Message<"kepler.v1.RenewLeaseResponse">
   lease?: Lease | undefined;
 
   /**
-   * 当任务或所属会话已被取消时为 true，Worker 收到后应立即触发 AbortController 中止执行
+   * True when the task or its parent session has been cancelled; the Worker should immediately trigger AbortController to abort execution
    *
    * @generated from field: bool cancel_requested = 2;
    */
@@ -830,7 +830,7 @@ export declare const StreamEventsResponseSchema: GenMessage<StreamEventsResponse
  */
 export declare const WorkerService: GenService<{
   /**
-   * 注册 Worker 节点并声明能力（支持的 agent_id / 工具集 / 版本）
+   * Register a Worker node and declare its capabilities (supported agent_id / toolset / version)
    *
    * @generated from rpc kepler.v1.WorkerService.RegisterWorker
    */
@@ -840,7 +840,7 @@ export declare const WorkerService: GenService<{
     output: typeof RegisterWorkerResponseSchema;
   },
   /**
-   * 周期性上报存活心跳
+   * Periodically report liveness heartbeat
    *
    * @generated from rpc kepler.v1.WorkerService.Heartbeat
    */
@@ -850,7 +850,7 @@ export declare const WorkerService: GenService<{
     output: typeof HeartbeatResponseSchema;
   },
   /**
-   * 主动拉取一个待执行任务（对应 PG SELECT ... FOR UPDATE SKIP LOCKED）
+   * Actively pull a pending task (corresponds to PG SELECT ... FOR UPDATE SKIP LOCKED)
    *
    * @generated from rpc kepler.v1.WorkerService.AcquireTask
    */
@@ -860,7 +860,7 @@ export declare const WorkerService: GenService<{
     output: typeof AcquireTaskResponseSchema;
   },
   /**
-   * 续约租约，防止长任务执行期间租约过期被其他 Worker 接管
+   * Renew the lease to prevent expiration and takeover by another Worker during long-running tasks
    *
    * @generated from rpc kepler.v1.WorkerService.RenewLease
    */
@@ -870,7 +870,7 @@ export declare const WorkerService: GenService<{
     output: typeof RenewLeaseResponseSchema;
   },
   /**
-   * Write-Ahead 事件追加：必须校验 lease_id 与 epoch，拒绝僵尸 Worker 写入
+   * Write-Ahead event append: must verify lease_id and epoch, rejecting writes from zombie Workers
    *
    * @generated from rpc kepler.v1.WorkerService.AppendEvents
    */
@@ -880,7 +880,7 @@ export declare const WorkerService: GenService<{
     output: typeof AppendEventsResponseSchema;
   },
   /**
-   * 标记当前任务完成 / 挂起审批 / 失败
+   * Mark the current task as completed / suspended for approval / failed
    *
    * @generated from rpc kepler.v1.WorkerService.CompleteTask
    */
