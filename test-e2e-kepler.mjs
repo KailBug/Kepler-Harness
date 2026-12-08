@@ -1,10 +1,10 @@
-// W2 端到端跨语言验收测试：
-// 真实 PostgreSQL + 真实 Go keplerd（Connect-RPC + HTTP/SSE）+ 真实 TS Kepler-Harness Worker。
+// W2 cross-language end-to-end acceptance test:
+// Real PostgreSQL + real Go keplerd (Connect-RPC + HTTP/SSE) + real TS Kepler-Harness Worker.
 //
-// 运行前提：
+// Prerequisites:
 //   1. docker compose -f D:\Kepler\deploy\compose.yaml --profile core up -d
 //   2. go build -o D:\Kepler\bin\keplerd.exe ./cmd/keplerd
-// 运行方式：
+// Run with:
 //   npm run test:e2e
 
 import assert from 'node:assert/strict'
@@ -30,7 +30,7 @@ async function waitHealthy(url, timeoutMs = 10_000) {
             const res = await fetch(`${url}/healthz`)
             if (res.ok) return
         } catch {
-            // 等待服务拉起
+            // Wait for service startup
         }
         await new Promise(r => setTimeout(r, 100))
     }
@@ -76,11 +76,11 @@ async function readSseUntil(url, stopWhen, headers = {}) {
     return frames
 }
 
-describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => {
-    it('完整主链路：建会话 -> 发消息 -> TS Worker 调工具并 Write-Ahead 落盘 -> SSE 实时收回复与断线续传 -> HITL 审批 -> 僵尸 epoch 拒绝', async t => {
-        assert.ok(existsSync(KEPLERD_BIN), `未找到 keplerd 二进制：${KEPLERD_BIN}`)
+describe('Kepler W2 cross-language E2E integration (PG + keplerd + TS Worker)', () => {
+    it('full flow: create session -> send message -> TS Worker runs tool with Write-Ahead persist -> SSE live reply & replay -> HITL approval -> stale epoch rejection', async t => {
+        assert.ok(existsSync(KEPLERD_BIN), `keplerd binary not found: ${KEPLERD_BIN}`)
 
-        // 1. 启动真实 keplerd（连接真实 PostgreSQL）
+        // 1. Start real keplerd (connected to real PostgreSQL)
         const logs = []
         const keplerd = spawn(KEPLERD_BIN, [], {
             env: {
@@ -102,16 +102,16 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         const statusBody = await statusRes.json()
         assert.deepEqual(statusBody.modules, ['telemetry', 'runtime', 'gateway', 'api'])
 
-        // 2. 启动真实 TS Kepler-Harness Worker（内核零改动，通过插件接入 keplerd）
+        // 2. Start real TS Kepler-Harness Worker (zero kernel changes, wired to keplerd via plugins)
         const app = new Context()
         t.after(() => app.fiber.dispose())
 
         let addRuns = 0
         let dangerRuns = 0
-        await app.plugin(agentSpine, { persona: '你是 Kepler 助手。' })
+        await app.plugin(agentSpine, { persona: 'You are the Kepler assistant.' })
         app.tools.register({
             name: 'add',
-            description: '计算两个数的和',
+            description: 'Add two numbers',
             parameters: {
                 type: 'object',
                 properties: { a: { type: 'number' }, b: { type: 'number' } },
@@ -124,7 +124,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         })
         app.tools.register({
             name: 'danger_op',
-            description: '需要人工审批的高危操作',
+            description: 'High-risk operation requiring human approval',
             parameters: {
                 type: 'object',
                 properties: { target: { type: 'string' } },
@@ -133,7 +133,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
             requireApproval: true,
             execute: ({ target }) => {
                 dangerRuns++
-                return `已执行:${target}`
+                return `executed:${target}`
             },
         })
         app.llm.registerAdapter('scripted', {
@@ -143,15 +143,15 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
                     yield { type: 'tool-call', call: { id: 'call-add-1', name: 'add', arguments: '{"a":2,"b":3}' } }
                     return
                 }
-                if (last.role === 'user' && last.content.includes('高危')) {
+                if (last.role === 'user' && last.content.includes('high-risk')) {
                     yield { type: 'tool-call', call: { id: 'call-danger-1', name: 'danger_op', arguments: '{"target":"prod"}' } }
                     return
                 }
                 if (last.role === 'tool') {
-                    yield { type: 'text', text: `结果：${last.content}` }
+                    yield { type: 'text', text: `Result: ${last.content}` }
                     return
                 }
-                yield { type: 'text', text: '收到' }
+                yield { type: 'text', text: 'Received' }
             },
         })
 
@@ -163,7 +163,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
             renewIntervalMs: 3_000,
         })
 
-        // 3. 创建会话 -> 订阅 SSE -> 发送消息
+        // 3. Create session -> subscribe to SSE -> send message
         const createRes = await fetch(`${BASE_URL}/api/sessions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -184,7 +184,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         const msgRes = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '请计算 2 + 3' }),
+            body: JSON.stringify({ text: 'Please compute 2 + 3' }),
         })
         assert.equal(msgRes.status, 202)
         const { turnId } = await msgRes.json()
@@ -199,10 +199,10 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
             [4, 'assistant'],
             [5, 'turn-ended'],
         ])
-        assert.equal(turn1Events[3].text, '结果：5')
+        assert.equal(turn1Events[3].text, 'Result: 5')
         assert.equal(addRuns, 1)
 
-        // 4. 验证 SSE Last-Event-ID 断线续传：只补发 seq > 3 的事件
+        // 4. Verify SSE Last-Event-ID resumption: replay only events with seq > 3
         const replayFrames = await readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events`,
             frame => frame.event === 'status' && frame.data.status === 'idle',
@@ -211,7 +211,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         const replayEvents = replayFrames.filter(f => f.event === 'event').map(f => f.data)
         assert.deepEqual(replayEvents.map(e => e.seq), [4, 5])
 
-        // 5. 跨语言 HITL 审批闭环：挂起 -> 批准 -> 从 PG 恢复继续执行
+        // 5. Cross-language HITL approval flow: suspend -> approve -> restore from PG and resume
         const suspendPromise = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events`,
             frame => frame.event === 'status' && frame.data.status === 'waiting_approval',
@@ -220,7 +220,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         const msg2Res = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '执行高危操作' }),
+            body: JSON.stringify({ text: 'Execute high-risk operation' }),
         })
         assert.equal(msg2Res.status, 202)
 
@@ -245,7 +245,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
         const approveRes = await fetch(`${BASE_URL}/api/sessions/${session.id}/approvals/call-danger-1`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ approved: true, reason: 'E2E 批准' }),
+            body: JSON.stringify({ approved: true, reason: 'E2E approved' }),
         })
         assert.equal(approveRes.status, 202)
 
@@ -257,10 +257,10 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
             [12, 'assistant'],
             [13, 'turn-ended'],
         ])
-        assert.equal(resumeEvents[2].text, '结果：已执行:prod')
+        assert.equal(resumeEvents[2].text, 'Result: executed:prod')
         assert.equal(dangerRuns, 1)
 
-        // 6. 僵尸 epoch 写入被真实 keplerd + PostgreSQL 拒绝（FailedPrecondition）
+        // 6. Stale epoch write is rejected by real keplerd + PostgreSQL (FailedPrecondition)
         const rawClient = createWorkerClient(BASE_URL)
         await assert.rejects(
             rawClient.appendEvents({
@@ -280,7 +280,7 @@ describe('Kepler W2 跨语言端到端联调 (PG + keplerd + TS Worker)', () => 
             (err) => err instanceof ConnectError && err.code === Code.FailedPrecondition,
         )
 
-        // 7. 核对 GET /api/sessions/{id} 完整事件序列仍为 1..13（僵尸写入未落盘）
+        // 7. Verify GET /api/sessions/{id} full event sequence remains 1..13 (zombie write was not persisted)
         const detailRes = await fetch(`${BASE_URL}/api/sessions/${session.id}`)
         assert.equal(detailRes.status, 200)
         const detail = await detailRes.json()
