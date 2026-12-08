@@ -1,4 +1,4 @@
-// Harness 本地 SessionEvent 与 Kepler Protobuf SessionEvent 的双向转换。
+// Bidirectional conversion between local Harness SessionEvent and Kepler Protobuf SessionEvent.
 
 import { create } from '@bufbuild/protobuf'
 import type { SessionEvent, TurnStatus as LocalTurnStatus } from '@kepler/protocol'
