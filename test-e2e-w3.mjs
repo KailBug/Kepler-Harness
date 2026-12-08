@@ -1,11 +1,11 @@
-// W3 端到端功能与安全验收测试：
-// 真实 PostgreSQL 16 + 真实 Go keplerd（Runtime + MCP Gateway + gVisor runsc 沙箱）
-// + 真实 TS Kepler-Harness Worker（@kepler/tools-mcp 官方 MCP SDK）。
+// W3 end-to-end functional and security acceptance test:
+// Real PostgreSQL 16 + real Go keplerd (Runtime + MCP Gateway + gVisor runsc sandbox)
+// + real TS Kepler-Harness Worker (@kepler/tools-mcp official MCP SDK).
 //
-// 运行前提：
+// Prerequisites:
 //   1. wsl -e docker compose -f /mnt/d/Kepler/deploy/compose.yaml --profile core up -d
 //   2. go build -o D:\Kepler\bin\keplerd.exe ./cmd/keplerd
-// 运行方式：
+// Run with:
 //   npm run test:e2e:w3
 
 import assert from 'node:assert/strict'
@@ -38,7 +38,7 @@ async function waitHealthy(url, timeoutMs = 10_000) {
             const res = await fetch(`${url}/healthz`)
             if (res.ok) return
         } catch {
-            // 等待服务拉起
+            // Wait for service startup
         }
         await new Promise(r => setTimeout(r, 100))
     }
@@ -84,11 +84,11 @@ async function readSseUntil(url, stopWhen, headers = {}) {
     return frames
 }
 
-describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc + MCP Gateway + TS Worker)', () => {
-    it('满足 4 项硬指标：沙箱执行、逃逸与断网拦截、凭证隔离与审批脱敏、幂等防重入', async t => {
-        assert.ok(existsSync(KEPLERD_BIN), `未找到 keplerd 二进制：${KEPLERD_BIN}`)
+describe('Kepler W3 end-to-end security and functional acceptance (PG + keplerd + gVisor runsc + MCP Gateway + TS Worker)', () => {
+    it('satisfies 4 hard invariants: sandbox execution, escape & network blocking, credential isolation & approval redaction, idempotency protection', async t => {
+        assert.ok(existsSync(KEPLERD_BIN), `keplerd binary not found: ${KEPLERD_BIN}`)
 
-        // 1. 启动受控上游业务 API 桩：校验网关注入的 Bearer 密钥并故意回显（测试脱敏防线）
+        // 1. Start a controlled upstream API stub: verifies gateway-injected Bearer token and intentionally echoes it (testing redaction)
         let upstreamHits = 0
         let lastAuthHeader = ''
         let lastIdemHeader = ''
@@ -117,7 +117,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
             requireApproval: true,
         }])
 
-        // 2. 启动真实 Go keplerd（PG + MCP Gateway + gVisor runsc 沙箱）
+        // 2. Start real Go keplerd (PG + MCP Gateway + gVisor runsc sandbox)
         const keplerdLogs = []
         const keplerd = spawn(KEPLERD_BIN, [], {
             env: {
@@ -144,11 +144,11 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         const statusBody = await (await fetch(`${BASE_URL}/api/v1/status`)).json()
         assert.deepEqual(statusBody.modules, ['telemetry', 'runtime', 'gateway', 'api'])
 
-        // 3. 启动真实 TS Kepler-Harness Worker（接入 TelemetryOtel + @kepler/tools-mcp）
+        // 3. Start real TS Kepler-Harness Worker (with TelemetryOtel + @kepler/tools-mcp)
         const app = new Context()
         t.after(() => app.fiber.dispose())
 
-        await app.plugin(agentSpine, { persona: '你是 Kepler 助手。' })
+        await app.plugin(agentSpine, { persona: 'You are the Kepler assistant.' })
         await app.plugin(TelemetryOtel, {
             serviceName: 'kepler-harness-worker',
             otlpEndpoint: OTLP_ENDPOINT || undefined,
@@ -179,21 +179,21 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         app.llm.registerAdapter('w3-scripted', {
             async *stream({ messages }) {
                 const last = messages.at(-1)
-                if (last.role === 'user' && last.content.includes('1 到 100')) {
+                if (last.role === 'user' && last.content.includes('1 to 100')) {
                     yield {
                         type: 'tool-call',
                         call: { id: 'call-py-sum', name: 'python_exec', arguments: JSON.stringify({ code: 'print(sum(range(1, 101)))' }) },
                     }
                     return
                 }
-                if (last.role === 'user' && last.content.includes('安全隔离')) {
+                if (last.role === 'user' && last.content.includes('security isolation')) {
                     yield {
                         type: 'tool-call',
                         call: { id: 'call-py-sec', name: 'python_exec', arguments: JSON.stringify({ code: escapeProbeCode }) },
                     }
                     return
                 }
-                if (last.role === 'user' && last.content.includes('计费接口')) {
+                if (last.role === 'user' && last.content.includes('billing API')) {
                     yield {
                         type: 'tool-call',
                         call: {
@@ -210,7 +210,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
                     return
                 }
                 if (last.role === 'tool') {
-                    yield { type: 'text', text: `工具返回：${last.content}` }
+                    yield { type: 'text', text: `Tool output: ${last.content}` }
                     return
                 }
                 yield { type: 'text', text: 'ok' }
@@ -224,14 +224,14 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
             renewIntervalMs: 3_000,
         })
 
-        // 创建会话
+        // Create session
         const { session } = await (await fetch(`${BASE_URL}/api/sessions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ agentId: 'kepler-w3' }),
         })).json()
 
-        // ---- 验收 1：Agent 经 MCP 在真实 gVisor 沙箱内跑通 python_exec ----
+        // ---- Check 1: Agent executes python_exec inside a real gVisor sandbox via MCP ----
         const turn1Done = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events`,
             (_frame, all) => {
@@ -242,7 +242,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         const m1 = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '用 Python 算 1 到 100 的和' }),
+            body: JSON.stringify({ text: 'Use Python to compute the sum of 1 to 100' }),
         })
         assert.equal(m1.status, 202)
         const m1Body = await m1.json()
@@ -253,7 +253,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         assert.equal(pySumResult.content, '5050')
         let lastSeq = turn1Events.at(-1).seq
 
-        // ---- 验收 2：沙箱内断网、只读根文件系统、宿主机密钥零泄露 ----
+        // ---- Check 2: sandbox blocks network, enforces read-only rootfs, and leaks zero host secrets ----
         const turn2Done = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events`,
             (_frame, all) => {
@@ -265,7 +265,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         const m2 = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '测试沙箱安全隔离' }),
+            body: JSON.stringify({ text: 'Test sandbox security isolation' }),
         })
         assert.equal(m2.status, 202)
         const turn2Frames = await turn2Done
@@ -274,7 +274,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         assert.equal(secResult.content, 'NETWORK_BLOCKED|ROFS_BLOCKED|NO_HOST_SECRETS')
         lastSeq = turn2Events.at(-1).seq
 
-        // ---- 验收 3：凭证代理注入 + 自动触发 HITL 审批 + Agent 返回与审计表零明文密钥 ----
+        // ---- Check 3: credential proxy injection + automatic HITL approval + zero plaintext secrets in Agent output and audit logs ----
         const suspendDone = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events`,
             frame => frame.event === 'status' && frame.data.status === 'waiting_approval',
@@ -283,13 +283,13 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         const m3 = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '调用外部计费接口' }),
+            body: JSON.stringify({ text: 'Call external billing API' }),
         })
         assert.equal(m3.status, 202)
         const suspendFrames = await suspendDone
         const suspendEvents = suspendFrames.filter(f => f.event === 'event').map(f => f.data)
         assert.ok(suspendEvents.some(e => e.type === 'approval-requested' && e.name === 'http_proxy'))
-        assert.equal(upstreamHits, 0, '审批前不应访问上游业务接口')
+        assert.equal(upstreamHits, 0, 'upstream business API must not be called before approval')
         lastSeq = suspendEvents.at(-1).seq
 
         const approveDone = readSseUntil(
@@ -303,7 +303,7 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         const approveRes = await fetch(`${BASE_URL}/api/sessions/${session.id}/approvals/call-proxy-1`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ approved: true, reason: 'W3 验收批准' }),
+            body: JSON.stringify({ approved: true, reason: 'W3 acceptance approved' }),
         })
         assert.equal(approveRes.status, 202)
         const approveFrames = await approveDone
@@ -313,10 +313,10 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         assert.equal(upstreamHits, 1)
         assert.equal(lastAuthHeader, `Bearer ${TOP_SECRET}`)
         assert.equal(lastIdemHeader, `${session.id}:call-proxy-1`)
-        assert.ok(proxyResult.content.includes('[REDACTED]'), `期望响应已脱敏，实际：${proxyResult.content}`)
-        assert.ok(!proxyResult.content.includes(TOP_SECRET), 'Agent 返回中严禁出现明文密钥')
+        assert.ok(proxyResult.content.includes('[REDACTED]'), `expected redacted response, got: ${proxyResult.content}`)
+        assert.ok(!proxyResult.content.includes(TOP_SECRET), 'plaintext secret must never appear in Agent output')
 
-        // ---- 验收 4：相同 Idempotency-Key 重复调用 MCP tools/call 命中 PG 幂等缓存，副作用仍仅执行 1 次 ----
+        // ---- Check 4: repeated MCP tools/call with the same Idempotency-Key hits PG idempotency cache so side effects execute only once ----
         const replayRpc = await fetch(`${BASE_URL}/mcp`, {
             method: 'POST',
             headers: {
@@ -337,9 +337,9 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         assert.equal(replayRpc.status, 200)
         const replayBody = await replayRpc.json()
         assert.equal(replayBody.result.content[0].text, proxyResult.content)
-        assert.equal(upstreamHits, 1, '重复幂等键不应再次请求上游')
+        assert.equal(upstreamHits, 1, 'duplicate idempotency key must not hit upstream again')
 
-        // 核对审计 API：包含 python_exec (2) + http_proxy ok (1) + http_proxy cached (1)，且全程零明文密钥
+        // Verify audit API: contains python_exec (2) + http_proxy ok (1) + http_proxy cached (1), with zero plaintext secrets
         const auditRes = await fetch(`${BASE_URL}/api/v1/audit?sessionId=${encodeURIComponent(session.id)}`)
         assert.equal(auditRes.status, 200)
         const { entries } = await auditRes.json()
@@ -350,10 +350,10 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
         assert.equal(entries[1].status, 'ok')
         for (const entry of entries) {
             const raw = JSON.stringify(entry)
-            assert.ok(!raw.includes(TOP_SECRET), `审计日志不得泄露明文密钥: ${raw}`)
+            assert.ok(!raw.includes(TOP_SECRET), `audit log must not leak plaintext secret: ${raw}`)
         }
 
-        // ---- 验收 5（当配置 KEPLER_OTLP_ENDPOINT 时）：核对 Jaeger 单一 trace_id 贯穿 Go <-> TS <-> Go ----
+        // ---- Check 5 (when KEPLER_OTLP_ENDPOINT is set): verify single trace_id in Jaeger across Go <-> TS <-> Go ----
         if (OTLP_ENDPOINT) {
             await app.telemetry.forceFlush()
             const deadline = Date.now() + 8_000
@@ -392,9 +392,9 @@ describe('Kepler W3 端到端安全与功能验收 (PG + keplerd + gVisor runsc 
                 'kepler.gateway.tool_call',
                 'kepler.sandbox.exec',
             ]) {
-                assert.ok(foundOps.has(requiredOp), `Jaeger trace ${m1Body.traceId} 缺少 Span "${requiredOp}"，实际：${[...foundOps].join(', ')}`)
+                assert.ok(foundOps.has(requiredOp), `Jaeger trace ${m1Body.traceId} missing Span "${requiredOp}", actual: ${[...foundOps].join(', ')}`)
             }
-            assert.ok(foundServices.has('keplerd') && foundServices.has('kepler-harness-worker'), `Jaeger 应同时包含 Go 与 TS 服务，实际：${[...foundServices].join(', ')}`)
+            assert.ok(foundServices.has('keplerd') && foundServices.has('kepler-harness-worker'), `Jaeger should include both Go and TS services, actual: ${[...foundServices].join(', ')}`)
         }
     })
 })
