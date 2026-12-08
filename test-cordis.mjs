@@ -19,10 +19,10 @@ import McpTools from '@kepler/tools-mcp'
 import * as webserver from '@kepler/webserver'
 import KeplerWorker from '@kepler/worker'
 
-const persona = '你是 Kepler 助手。'
+const persona = 'You are the Kepler assistant.'
 const addSchema = {
     name: 'add',
-    description: '计算两个数的和',
+    description: 'Compute the sum of two numbers',
     parameters: {
         type: 'object',
         properties: { a: { type: 'number' }, b: { type: 'number' } },
@@ -50,7 +50,7 @@ async function createAgent(t, config = {}) {
 }
 
 describe('SystemPrompt', () => {
-    it('构建指定人设', async t => {
+    it('builds the configured persona', async t => {
         const app = createContext(t)
         await app.plugin(SystemPrompt, { persona })
         assert.equal(app.systemPrompt.build(), persona)
@@ -58,25 +58,25 @@ describe('SystemPrompt', () => {
 })
 
 describe('LLM', () => {
-    it('注册、流式读取和注销适配器', async t => {
+    it('registers, streams from, and unregisters adapters', async t => {
         const app = createContext(t)
         await app.plugin(LlmRuntime)
         assert.deepEqual(app.llm.providers(), [])
         const unregister = app.llm.registerAdapter('echo', echo)
         assert.deepEqual(app.llm.providers(), ['echo'])
-        const messages = [{ role: 'user', content: '你好，Kepler' }]
+        const messages = [{ role: 'user', content: 'Hello, Kepler' }]
         const chunks = []
         for await (const chunk of app.llm.stream({ provider: 'echo', messages })) {
             chunks.push(chunk)
         }
-        assert.deepEqual(chunks, [{ type: 'text', text: '你好，Kepler' }])
+        assert.deepEqual(chunks, [{ type: 'text', text: 'Hello, Kepler' }])
         unregister()
         assert.deepEqual(app.llm.providers(), [])
     })
 })
 
 describe('Session', () => {
-    it('查找会话、转换消息、递增 seq 与广播事件', async t => {
+    it('looks up sessions, derives messages, increments seq, and broadcasts events', async t => {
         const app = createContext(t)
         await app.plugin(SessionStore)
         const observed = []
@@ -85,7 +85,7 @@ describe('Session', () => {
 
         const session = app.sessions.create('demo')
         assert.equal(app.sessions.get('demo')?.id, 'demo')
-        const e1 = await session.append({ type: 'user', text: '2 + 3 等于多少？' }, 'turn-1')
+        const e1 = await session.append({ type: 'user', text: 'What is 2 + 3?' }, 'turn-1')
         const e2 = await session.append({ type: 'assistant', text: '', toolCalls: [addCall] }, 'turn-1')
         const e3 = await session.append({ type: 'tool-result', toolCallId: addCall.id, name: addCall.name, content: '5' }, 'turn-1')
 
@@ -95,14 +95,14 @@ describe('Session', () => {
         assert.ok(e1.id && e2.id && e1.id !== e2.id)
         assert.deepEqual(session.eventsSince(1).map(e => e.seq), [2, 3])
         assert.deepEqual(session.deriveMessages(), [
-            { role: 'user', content: '2 + 3 等于多少？' },
+            { role: 'user', content: 'What is 2 + 3?' },
             { role: 'assistant', content: '', toolCalls: [addCall] },
             { role: 'tool', content: '5', toolCallId: addCall.id },
         ])
         assert.deepEqual(observed, ['created:demo', 'demo:1:user', 'demo:2:assistant', 'demo:3:tool-result'])
     })
 
-    it('从已有事件日志恢复会话并校验 seq 单调性', async t => {
+    it('restores a session from an existing event log and validates monotonic seq', async t => {
         const app = createContext(t)
         await app.plugin(SessionStore)
         const original = app.sessions.create('s-1')
@@ -118,7 +118,7 @@ describe('Session', () => {
         assert.throws(() => app.sessions.restore('other', [original.log[0]]), /does not match/)
     })
 
-    it('Write-Ahead：持久化失败时不修改内存日志也不广播事件', async t => {
+    it('Write-Ahead: persistence failure does not mutate in-memory log or broadcast events', async t => {
         const app = createContext(t)
         await app.plugin(SessionStore)
         const session = app.sessions.create('wa')
@@ -134,7 +134,7 @@ describe('Session', () => {
 })
 
 describe('Tools', () => {
-    it('注册、执行、拦截和注销工具', async t => {
+    it('registers, executes, intercepts, and unregisters tools', async t => {
         const app = createContext(t)
         await app.plugin(ToolRuntime)
         let calls = 0
@@ -152,21 +152,21 @@ describe('Tools', () => {
         assert.deepEqual(await app.tools.execute(request), { content: '5' })
 
         app.on('tools/pre-execute', (exec, next) => {
-            if (exec.sessionId === 'read-only') return { allow: false, reason: '只读会话' }
+            if (exec.sessionId === 'read-only') return { allow: false, reason: 'read-only session' }
             return next()
         })
         assert.deepEqual(await app.tools.execute({ ...request, sessionId: 'read-only' }), {
-            content: '已拦截：只读会话 add', isError: true,
+            content: 'Blocked: read-only session add', isError: true,
         })
         assert.equal(calls, 1)
         unregister()
         assert.deepEqual(app.tools.list(), [])
-        assert.deepEqual(await app.tools.execute(request), { content: '没有这个工具：add', isError: true })
+        assert.deepEqual(await app.tools.execute(request), { content: 'Unknown tool: add', isError: true })
     })
 })
 
 describe('AgentSpine', () => {
-    it('装配核心服务，卸载后可重新挂载', async t => {
+    it('assembles core services and can be re-mounted after dispose', async t => {
         const app = createContext(t)
         const spine = await app.plugin(agentSpine, { persona, agent: { maxSteps: 3 } })
         assert.equal(app.systemPrompt.build(), persona)
@@ -186,19 +186,19 @@ describe('AgentSpine', () => {
 })
 
 describe('AgentLoop', () => {
-    it('无工具时返回回答并保留多轮历史', async t => {
+    it('returns answers without tools and preserves multi-turn history', async t => {
         const app = await createAgent(t)
         app.llm.registerAdapter('echo', echo)
         const session = app.sessions.create()
-        for (const input of ['第一问', '第二问']) {
+        for (const input of ['First question', 'Second question']) {
             assert.equal(await app.agentLoop.run(session, input), input)
         }
         assert.deepEqual(session.deriveMessages().map(({ role, content }) => [role, content]), [
-            ['user', '第一问'], ['assistant', '第一问'], ['user', '第二问'], ['assistant', '第二问'],
+            ['user', 'First question'], ['assistant', 'First question'], ['user', 'Second question'], ['assistant', 'Second question'],
         ])
     })
 
-    it('执行工具，带回结果，再流式回答', async t => {
+    it('executes tools, feeds back results, and streams final answer', async t => {
         const app = await createAgent(t, { provider: 'scripted', model: 'local' })
         const session = app.sessions.create()
         const { signal } = new AbortController()
@@ -222,17 +222,17 @@ describe('AgentLoop', () => {
                 assert.deepEqual(messages.at(-2).toolCalls, [addCall])
                 const result = messages.at(-1)
                 assert.deepEqual(result, { role: 'tool', content: '5', toolCallId: addCall.id })
-                yield { type: 'text', text: '结果是' }
+                yield { type: 'text', text: 'Result is ' }
                 yield { type: 'text', text: result.content }
             },
         })
 
-        assert.equal(await app.agentLoop.run(session, '2 + 3 等于多少？', signal), '结果是5')
+        assert.equal(await app.agentLoop.run(session, 'What is 2 + 3?', signal), 'Result is 5')
         assert.deepEqual(session.log.map(entry => entry.type), ['user', 'assistant', 'tool-result', 'assistant', 'turn-ended'])
-        assert.deepEqual(events, ['busy', 1, 'call-1', 2, '结果是', '5', 'idle'])
+        assert.deepEqual(events, ['busy', 1, 'call-1', 2, 'Result is ', '5', 'idle'])
     })
 
-    it('连续请求工具时按 maxSteps 停止', async t => {
+    it('stops at maxSteps when tools are repeatedly requested', async t => {
         const app = await createAgent(t, { maxSteps: 2 })
         app.tools.register({ ...addSchema, execute: ({ a, b }) => String(a + b) })
         app.llm.registerAdapter('repeat', {
@@ -240,20 +240,20 @@ describe('AgentLoop', () => {
         })
         const steps = []
         app.on('agent/request', (_, step) => steps.push(step))
-        const reply = await app.agentLoop.run(app.sessions.create(), '继续计算')
-        assert.equal(reply, '（达到最大步数，已停止）')
+        const reply = await app.agentLoop.run(app.sessions.create(), 'keep computing')
+        assert.equal(reply, '(Stopped after reaching max steps)')
         assert.deepEqual(steps, [1, 2])
     })
 
-    it('适配器异常时传播错误并恢复 idle', async t => {
+    it('propagates adapter errors and returns to idle', async t => {
         const app = await createAgent(t)
         const statuses = []
         app.on('agent/status', (_, status) => statuses.push(status))
-        await assert.rejects(app.agentLoop.run(app.sessions.create(), '你好'), /no llm adapter registered/)
+        await assert.rejects(app.agentLoop.run(app.sessions.create(), 'hello'), /no llm adapter registered/)
         assert.deepEqual(statuses, ['busy', 'idle'])
     })
 
-    it('Write-Ahead：assistant 落盘失败时不执行有副作用的工具', async t => {
+    it('Write-Ahead: does not execute side-effecting tools when persisting assistant fails', async t => {
         const app = await createAgent(t)
         let executed = 0
         app.tools.register({ ...addSchema, execute: ({ a, b }) => { executed++; return String(a + b) } })
@@ -269,7 +269,7 @@ describe('AgentLoop', () => {
         assert.equal(executed, 0)
     })
 
-    it('断点恢复：从已落盘的 assistant(toolCalls) 恢复执行，不重复调用首次 LLM', async t => {
+    it('checkpoint recovery: resumes from persisted assistant(toolCalls) without re-invoking the initial LLM call', async t => {
         const app = await createAgent(t)
         let toolRuns = 0
         let llmRuns = 0
@@ -278,22 +278,22 @@ describe('AgentLoop', () => {
             async *stream({ messages }) {
                 llmRuns++
                 assert.equal(messages.at(-1).role, 'tool')
-                yield { type: 'text', text: `答案是 ${messages.at(-1).content}` }
+                yield { type: 'text', text: `Answer is ${messages.at(-1).content}` }
             },
         })
-        // 模拟 Worker 在落盘 assistant(toolCalls) 后宕机，新进程通过 restore + resume 接管
+        // Simulate a Worker crashing after persisting assistant(toolCalls), and a new process taking over via restore + resume
         const restored = app.sessions.restore('crash-1', [
             { id: 'e1', seq: 1, sessionId: 'crash-1', turnId: 't1', ts: 1, type: 'user', text: '2 + 3' },
             { id: 'e2', seq: 2, sessionId: 'crash-1', turnId: 't1', ts: 2, type: 'assistant', text: '', toolCalls: [addCall] },
         ])
         const result = await app.agentLoop.resume(restored)
         assert.equal(result.status, 'completed')
-        assert.equal(result.text, '答案是 5')
+        assert.equal(result.text, 'Answer is 5')
         assert.equal(toolRuns, 1)
         assert.equal(llmRuns, 1)
     })
 
-    it('HITL 审批：挂起、批准后恢复执行，以及拒绝后回传错误结果', async t => {
+    it('HITL approval: suspends, resumes after approval, and returns error result on denial', async t => {
         const app = await createAgent(t)
         let toolRuns = 0
         app.tools.register({
@@ -305,13 +305,13 @@ describe('AgentLoop', () => {
             async *stream({ messages }) {
                 const last = messages.at(-1)
                 if (last.role === 'user') return yield { type: 'tool-call', call: addCall }
-                yield { type: 'text', text: `收到工具反馈：${last.content}` }
+                yield { type: 'text', text: `Received tool feedback: ${last.content}` }
             },
         })
 
-        // 分支 1：批准
+        // Branch 1: approved
         const s1 = app.sessions.create('approve')
-        const suspended = await app.agentLoop.submit(s1, '算一下')
+        const suspended = await app.agentLoop.submit(s1, 'calculate')
         assert.equal(suspended.status, 'suspended')
         assert.equal(toolRuns, 0)
         assert.equal(s1.pendingApprovals().length, 1)
@@ -319,23 +319,23 @@ describe('AgentLoop', () => {
         await s1.append({ type: 'approval-resolved', toolCallId: addCall.id, approved: true }, suspended.turnId)
         const resumed = await app.agentLoop.resume(s1)
         assert.equal(resumed.status, 'completed')
-        assert.equal(resumed.text, '收到工具反馈：5')
+        assert.equal(resumed.text, 'Received tool feedback: 5')
         assert.equal(toolRuns, 1)
 
-        // 分支 2：拒绝
+        // Branch 2: denied
         const s2 = app.sessions.create('deny')
-        const suspended2 = await app.agentLoop.submit(s2, '再算一下')
+        const suspended2 = await app.agentLoop.submit(s2, 'calculate again')
         assert.equal(suspended2.status, 'suspended')
-        await s2.append({ type: 'approval-resolved', toolCallId: addCall.id, approved: false, reason: '高危' }, suspended2.turnId)
+        await s2.append({ type: 'approval-resolved', toolCallId: addCall.id, approved: false, reason: 'high risk' }, suspended2.turnId)
         const denied = await app.agentLoop.resume(s2)
         assert.equal(denied.status, 'completed')
-        assert.match(denied.text, /审批未通过：高危/)
+        assert.match(denied.text, /Approval denied: high risk/)
         assert.equal(toolRuns, 1)
     })
 })
 
 describe('DeepSeek', () => {
-    // 按字节切分，覆盖 SSE 跨网络分块以及中文字符跨分块的情形。
+    // Split by bytes to cover SSE cross-chunk framing and multi-byte UTF-8 characters split across chunk boundaries.
     function deepSeekStream(deltas) {
         const lines = deltas.map(delta => 'data: ' + JSON.stringify({ choices: [{ delta }] }))
         const bytes = new TextEncoder().encode([': keep-alive', ...lines, 'data: [DONE]'].join('\r\n\r\n'))
@@ -347,7 +347,7 @@ describe('DeepSeek', () => {
         }))
     }
 
-    it('经 AgentLoop 还原分片工具调用、回传结果并保存最终回答', async t => {
+    it('reassembles fragmented tool calls via AgentLoop, returns tool result, and saves final answer', async t => {
         const app = await createAgent(t, { provider: 'deepseek', model: 'request-model' })
         const plugin = await app.plugin(deepseek, { apiKey: 'test-key', baseURL: 'https://example.invalid/v1/' })
         app.tools.register({ ...addSchema, execute: ({ a, b }) => String(a + b) })
@@ -368,7 +368,7 @@ describe('DeepSeek', () => {
             assert.deepEqual(body.thinking, { type: 'disabled' })
             assert.deepEqual(body.messages.slice(0, 2), [
                 { role: 'system', content: persona },
-                { role: 'user', content: '计算 2 + 3' },
+                { role: 'user', content: 'Compute 2 + 3' },
             ])
             if (body.messages.length === 2) {
                 return deepSeekStream([
@@ -382,18 +382,18 @@ describe('DeepSeek', () => {
                 ] },
                 { role: 'tool', content: '5', tool_call_id: 'call-1' },
             ])
-            return deepSeekStream([{ content: '结果是' }, { content: '5' }])
+            return deepSeekStream([{ content: 'Result → ' }, { content: '5' }])
         })
 
-        assert.equal(await app.agentLoop.run(session, '计算 2 + 3', signal), '结果是5')
-        assert.deepEqual(chunks, ['结果是', '5'])
-        assert.equal(session.deriveMessages().at(-1).content, '结果是5')
+        assert.equal(await app.agentLoop.run(session, 'Compute 2 + 3', signal), 'Result → 5')
+        assert.deepEqual(chunks, ['Result → ', '5'])
+        assert.equal(session.deriveMessages().at(-1).content, 'Result → 5')
         assert.equal(fetchMock.mock.callCount(), 2)
         await plugin.dispose()
         assert.deepEqual(app.llm.providers(), [])
     })
 
-    it('无工具请求、HTTP 错误和流中断', async t => {
+    it('handles requests without tools, HTTP errors, and stream interruptions', async t => {
         const app = await createAgent(t)
         await app.plugin(deepseek, { apiKey: 'test-key' })
         const session = app.sessions.create()
@@ -404,15 +404,15 @@ describe('DeepSeek', () => {
             assert.equal(body.tools, undefined)
             return new Response('rate limited', { status: 429 })
         })
-        await assert.rejects(app.agentLoop.run(session, '你好'), /DeepSeek API 429/)
+        await assert.rejects(app.agentLoop.run(session, 'hello'), /DeepSeek API 429/)
         fetchMock.mock.mockImplementation(async () => new Response('data: {"choices":[]}\n\n'))
-        await assert.rejects(app.agentLoop.run(session, '重试'), /ended before \[DONE\]/)
+        await assert.rejects(app.agentLoop.run(session, 'retry'), /ended before \[DONE\]/)
         assert.deepEqual(session.log.map(entry => entry.type), ['user', 'turn-ended', 'user', 'turn-ended'])
         assert.ok(session.log.filter(e => e.type === 'turn-ended').every(e => e.status === 'failed'))
     })
 
-    it('真实 API 流式对话', { skip: process.env.npm_lifecycle_event !== 'test:deepseek' && process.env.KEPLER_TEST_DEEPSEEK !== '1' }, async t => {
-        assert.ok(process.env.DEEPSEEK_API_KEY, '请在项目根目录的 .env 中填写 DEEPSEEK_API_KEY')
+    it('Live API streaming chat', { skip: process.env.npm_lifecycle_event !== 'test:deepseek' && process.env.KEPLER_TEST_DEEPSEEK !== '1' }, async t => {
+        assert.ok(process.env.DEEPSEEK_API_KEY, 'Please set DEEPSEEK_API_KEY in the project root .env file')
         const app = await createAgent(t, { provider: 'deepseek' })
         await app.plugin(deepseek, { apiKey: process.env.DEEPSEEK_API_KEY })
         const session = app.sessions.create()
@@ -421,7 +421,7 @@ describe('DeepSeek', () => {
             chunks.push(text)
             process.stdout.write(text)
         })
-        const reply = await app.agentLoop.run(session, '请只回复：你好，Kepler。', AbortSignal.timeout(90000))
+        const reply = await app.agentLoop.run(session, 'Please reply only with: Hello, Kepler.', AbortSignal.timeout(90000))
         process.stdout.write('\n')
         assert.ok(reply.trim())
         assert.equal(chunks.join(''), reply)
@@ -440,7 +440,7 @@ describe('OpenAICompatible', () => {
         }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
     }
 
-    it('支持通用能力开关、免 apiKey、非流式 JSON、env 装配，且 DeepSeek 是其预设子类', async t => {
+    it('supports generic capability flags, optional apiKey, non-streaming JSON, env config, and DeepSeek preset subclass', async t => {
         const dsAdapter = new deepseek.DeepSeekAdapter({ apiKey: 'ds-key' })
         assert.ok(dsAdapter instanceof openai.OpenAICompatibleAdapter)
         assert.equal(dsAdapter.config.capabilities.disableThinkingOnTools, true)
@@ -497,17 +497,17 @@ describe('OpenAICompatible', () => {
                 object: 'chat.completion',
                 choices: [{
                     index: 0,
-                    message: { role: 'assistant', content: '非流式直出结果' },
+                    message: { role: 'assistant', content: 'non-streaming direct result' },
                     finish_reason: 'stop',
                 }],
             }), { headers: { 'Content-Type': 'application/json' } })
         })
 
-        assert.equal(await app.agentLoop.run(session, '你好'), '非流式直出结果')
+        assert.equal(await app.agentLoop.run(session, 'hello'), 'non-streaming direct result')
         assert.equal(fetchMock.mock.callCount(), 1)
     })
 
-    it('429/5xx 按 Retry-After 与指数退避重试，且退避期间响应 AbortSignal 立即取消', async t => {
+    it('retries 429/5xx using Retry-After and exponential backoff, aborting promptly on AbortSignal', async t => {
         assert.equal(openai.parseRetryAfterMs('0'), 0)
         assert.equal(openai.parseRetryAfterMs('1.5'), 1500)
         const futureDate = new Date(Date.now() + 2000).toUTCString()
@@ -532,13 +532,13 @@ describe('OpenAICompatible', () => {
             if (attempts === 2) {
                 return new Response('temporary outage', { status: 503 })
             }
-            return sseResponse(['data: {"choices":[{"delta":{"content":"重试成功"}}]}'])
+            return sseResponse(['data: {"choices":[{"delta":{"content":"retry succeeded"}}]}'])
         })
 
-        assert.equal(await app.agentLoop.run(session, '触发退避重试'), '重试成功')
+        assert.equal(await app.agentLoop.run(session, 'trigger backoff retry'), 'retry succeeded')
         assert.equal(attempts, 3)
 
-        // 退避等待期间外部取消应立即中断，不阻塞等待 5 秒 Retry-After
+        // External cancellation during backoff should abort immediately without waiting 5s for Retry-After
         fetchMock.mock.mockImplementation(async () => new Response('slow retry', {
             status: 429,
             headers: { 'Retry-After': '5' },
@@ -546,13 +546,13 @@ describe('OpenAICompatible', () => {
         const abort = new AbortController()
         setTimeout(() => abort.abort(new Error('user cancelled during backoff')), 40)
         const start = Date.now()
-        const cancelled = await app.agentLoop.submit(session, '退避中途取消', abort.signal)
+        const cancelled = await app.agentLoop.submit(session, 'cancel during backoff', abort.signal)
         assert.equal(cancelled.status, 'cancelled')
         assert.ok(Date.now() - start < 1000, 'abort during Retry-After backoff should return quickly')
     })
 
-    it('畸形 SSE JSON、skip 容错模式、截断工具入参拦截与 protocol error 重试', async t => {
-        // 1. 默认 error 模式：遇到坏 JSON 优雅失败且不崩溃
+    it('handles malformed SSE JSON, skip tolerance mode, truncated tool arg interception, and protocol error retries', async t => {
+        // 1. Default error mode: fails gracefully on corrupted JSON without crashing
         const app1 = await createAgent(t, { provider: 'openai' })
         await app1.plugin(openai, {
             baseURL: 'https://mock.invalid/v1',
@@ -574,24 +574,24 @@ describe('OpenAICompatible', () => {
             { headers: { 'Content-Type': 'text/event-stream' } },
         ))
         await assert.rejects(
-            app1.agentLoop.run(s1, '坏 JSON'),
+            app1.agentLoop.run(s1, 'bad JSON'),
             err => err instanceof openai.LlmProtocolError && err.code === 'malformed_json',
         )
         assert.equal(s1.log.at(-1).type, 'turn-ended')
         assert.equal(s1.log.at(-1).status, 'failed')
 
-        // 2. 截断 tool_calls arguments：必须拦截并拒绝执行有副作用工具
+        // 2. Truncated tool_calls arguments: must intercept and refuse to run side-effecting tools
         fetchMock.mock.mockImplementation(async () => sseResponse([
-            'data: {"choices":[{"delta":{"content":"准备调工具"}}]}',
+            'data: {"choices":[{"delta":{"content":"preparing tool call"}}]}',
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-trunc","function":{"name":"add","arguments":"{\\"a\\":2,\\"b\\":"}}]}}]}',
         ]))
         await assert.rejects(
-            app1.agentLoop.run(s1, '截断参数'),
+            app1.agentLoop.run(s1, 'truncated args'),
             err => err instanceof openai.LlmProtocolError && err.code === 'malformed_tool_args',
         )
         assert.equal(toolRuns, 0, 'corrupted tool_calls arguments must never execute the tool')
 
-        // 3. skip 模式：丢弃单个损坏帧后继续完成有效流
+        // 3. Skip mode: discards a single corrupted frame and finishes the valid stream
         const app2 = await createAgent(t, { provider: 'openai' })
         await app2.plugin(openai, {
             baseURL: 'https://mock.invalid/v1',
@@ -600,13 +600,13 @@ describe('OpenAICompatible', () => {
             retry: { maxRetries: 0 },
         })
         fetchMock.mock.mockImplementation(async () => sseResponse([
-            'data: {"choices":[{"delta":{"content":"前半"}}]}',
+            'data: {"choices":[{"delta":{"content":"first-half"}}]}',
             'data: {corrupt-json-frame',
-            'data: {"choices":[{"delta":{"content":"后半"}}]}',
+            'data: {"choices":[{"delta":{"content":"-second-half"}}]}',
         ]))
-        assert.equal(await app2.agentLoop.run(app2.sessions.create(), '跳过坏帧'), '前半后半')
+        assert.equal(await app2.agentLoop.run(app2.sessions.create(), 'skip bad frame'), 'first-half-second-half')
 
-        // 4. retryOnProtocolError=true：产出任何 chunk 前遇坏帧可透明重试并成功
+        // 4. retryOnProtocolError=true: transparently retries on a corrupted frame before any chunk is emitted
         const app3 = await createAgent(t, { provider: 'openai' })
         await app3.plugin(openai, {
             baseURL: 'https://mock.invalid/v1',
@@ -619,13 +619,13 @@ describe('OpenAICompatible', () => {
             if (protoAttempts === 1) {
                 return new Response('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {broken\n\n')
             }
-            return sseResponse(['data: {"choices":[{"delta":{"content":"坏帧重试恢复"}}]}'])
+            return sseResponse(['data: {"choices":[{"delta":{"content":"recovered after bad frame"}}]}'])
         })
-        assert.equal(await app3.agentLoop.run(app3.sessions.create(), '坏帧重试'), '坏帧重试恢复')
+        assert.equal(await app3.agentLoop.run(app3.sessions.create(), 'retry bad frame'), 'recovered after bad frame')
         assert.equal(protoAttempts, 2)
     })
 
-    it('挂载 TelemetryOtel 时自动通过 HTTP traceparent 透传当前 Span 上下文', async t => {
+    it('automatically propagates active Span context via HTTP traceparent when TelemetryOtel is mounted', async t => {
         const app = await createAgent(t, { provider: 'openai' })
         const exporter = new InMemorySpanExporter()
         await app.plugin(TelemetryOtel, { serviceName: 'openai-trace-test', spanExporter: exporter })
@@ -682,7 +682,7 @@ describe('WebServer', () => {
         return frames
     }
 
-    it('命令与 SSE 事件流分离：提交消息、按 since 补发、HTTP 审批并恢复', async t => {
+    it('separates commands from SSE stream: submits messages, replays since seq, approves via HTTP and resumes', async t => {
         const app = await createAgent(t)
         let executed = 0
         app.tools.register({
@@ -694,19 +694,19 @@ describe('WebServer', () => {
             async *stream({ messages }) {
                 const last = messages.at(-1)
                 if (last.role === 'user') return yield { type: 'tool-call', call: addCall }
-                yield { type: 'text', text: `结果=${last.content}` }
+                yield { type: 'text', text: `result=${last.content}` }
             },
         })
 
         let baseUrl = ''
         await app.plugin(webserver, { port: 0, onListen: ({ url }) => { baseUrl = url } })
 
-        // 1. 创建会话
+        // 1. Create session
         const created = await fetch(`${baseUrl}/api/sessions`, { method: 'POST', body: '{}' })
         assert.equal(created.status, 201)
         const { session } = await created.json()
 
-        // 2. 先订阅 SSE，再提交消息（验证实时推送直到挂起等待审批）
+        // 2. Subscribe to SSE first, then submit message (verifies live push until suspended for approval)
         const streamPromise = readSseUntil(
             `${baseUrl}/api/sessions/${session.id}/events`,
             frame => frame.event === 'event' && frame.data.type === 'turn-ended' && frame.data.status === 'suspended',
@@ -714,7 +714,7 @@ describe('WebServer', () => {
         const sent = await fetch(`${baseUrl}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '算 2 + 3' }),
+            body: JSON.stringify({ text: 'compute 2 + 3' }),
         })
         assert.equal(sent.status, 202)
         const { turnId } = await sent.json()
@@ -726,7 +726,7 @@ describe('WebServer', () => {
         const lastSeq = firstEvents.at(-1).seq
         assert.equal(executed, 0)
 
-        // 3. 通过 Last-Event-ID 断线续传，批准工具后收到后续事件直到完成
+        // 3. Resume via Last-Event-ID, approve the tool, and receive subsequent events until completion
         const resumePromise = readSseUntil(
             `${baseUrl}/api/sessions/${session.id}/events`,
             frame => frame.event === 'event' && frame.data.type === 'turn-ended' && frame.data.status === 'completed',
@@ -743,17 +743,17 @@ describe('WebServer', () => {
         const resumedEvents = resumedFrames.filter(f => f.event === 'event').map(f => f.data)
         assert.ok(resumedEvents.every(e => e.seq > lastSeq))
         assert.deepEqual(resumedEvents.map(e => e.type), ['approval-resolved', 'tool-result', 'assistant', 'turn-ended'])
-        assert.equal(resumedEvents.find(e => e.type === 'assistant').text, '结果=5')
+        assert.equal(resumedEvents.find(e => e.type === 'assistant').text, 'result=5')
         assert.equal(executed, 1)
     })
 })
 
 describe('KeplerWorker', () => {
-    it('SessionEvent 与 Protobuf 双向转换无损', () => {
+    it('losslessly converts SessionEvent to and from Protobuf', () => {
         const samples = [
             { id: 'e1', seq: 1, sessionId: 's1', turnId: 't1', ts: 100, type: 'user', text: 'hi' },
             { id: 'e2', seq: 2, sessionId: 's1', turnId: 't1', ts: 101, type: 'assistant', text: '', toolCalls: [addCall] },
-            { id: 'e3', seq: 3, sessionId: 's1', turnId: 't1', ts: 102, type: 'approval-requested', toolCallId: 'call-1', name: 'add', arguments: '{"a":2,"b":3}', reason: '需审批' },
+            { id: 'e3', seq: 3, sessionId: 's1', turnId: 't1', ts: 102, type: 'approval-requested', toolCallId: 'call-1', name: 'add', arguments: '{"a":2,"b":3}', reason: 'approval required' },
             { id: 'e4', seq: 4, sessionId: 's1', turnId: 't1', ts: 103, type: 'approval-resolved', toolCallId: 'call-1', approved: true, reason: 'ok' },
             { id: 'e5', seq: 5, sessionId: 's1', turnId: 't1', ts: 104, type: 'tool-result', toolCallId: 'call-1', name: 'add', content: '5' },
             { id: 'e6', seq: 6, sessionId: 's1', turnId: 't1', ts: 105, type: 'turn-ended', status: 'completed' },
@@ -764,7 +764,7 @@ describe('KeplerWorker', () => {
         }
     })
 
-    it('拉取任务、Write-Ahead 远端落盘、处理审批挂起与僵尸 epoch 退出', async t => {
+    it('acquires tasks, performs Write-Ahead remote persistence, handles approval suspension and stale epoch exit', async t => {
         const app = await createAgent(t)
         let toolRuns = 0
         app.tools.register({
@@ -775,7 +775,7 @@ describe('KeplerWorker', () => {
             async *stream({ messages }) {
                 const last = messages.at(-1)
                 if (last.role === 'user') return yield { type: 'tool-call', call: addCall }
-                yield { type: 'text', text: `答案=${last.content}` }
+                yield { type: 'text', text: `answer=${last.content}` }
             },
         })
 
@@ -817,14 +817,14 @@ describe('KeplerWorker', () => {
         await app.plugin(RemoteSessionStore, { client: mockClient, strict: true })
         await app.plugin(KeplerWorker, { workerId: 'w-test', autoStart: false })
 
-        // 1. 正常完成：Write-Ahead 远端落盘 4 条事件并 completeTask
+        // 1. Normal completion: Write-Ahead remote persistence of 4 events and completeTask
         assert.equal(await app.worker.runOnce(), true)
         assert.deepEqual(appended.map(e => e.type), ['assistant', 'tool-result', 'assistant', 'turn-ended'])
         assert.equal(toolRuns, 1)
         assert.equal(completed.length, 1)
         assert.equal(failed.length, 0)
 
-        // 2. 僵尸 epoch：appendEvents 报 FailedPrecondition -> 不执行工具，也不调用 failTask
+        // 2. Stale epoch: appendEvents throws FailedPrecondition -> does not run tool and does not call failTask
         rejectAppend = true
         seq = 1
         assert.equal(await app.worker.runOnce(), true)
@@ -832,7 +832,7 @@ describe('KeplerWorker', () => {
         assert.equal(failed.length, 0)
     })
 
-    it('收到 RenewLease.cancelRequested 或 Heartbeat.cancelTaskIds 时触发 AbortController 中断工具与模型流', async t => {
+    it('triggers AbortController to abort tools and model streams on RenewLease.cancelRequested or Heartbeat.cancelTaskIds', async t => {
         const app = await createAgent(t)
         let toolAborted = false
         let toolStartedResolve
@@ -840,7 +840,7 @@ describe('KeplerWorker', () => {
 
         app.tools.register({
             name: 'slow_op',
-            description: '模拟长耗时工具',
+            description: 'Simulates a long-running tool',
             parameters: { type: 'object', properties: {} },
             execute: (_args, exec) => new Promise((resolve, reject) => {
                 toolStartedResolve()
@@ -910,7 +910,7 @@ describe('KeplerWorker', () => {
         assert.equal(completed.length, 0)
         assert.equal(failed.length, 0)
 
-        // 验证 Heartbeat.cancelTaskIds 也能独立触发中止（将 renewIntervalMs 设大，仅依赖 sendHeartbeat）
+        // Verify Heartbeat.cancelTaskIds can also independently trigger abort (large renewIntervalMs, relying solely on sendHeartbeat)
         toolAborted = false
         cancelFlag = false
         let hbToolResolve
@@ -920,7 +920,7 @@ describe('KeplerWorker', () => {
         const app2 = await createAgent(t)
         app2.tools.register({
             name: 'slow_op',
-            description: '模拟长耗时工具',
+            description: 'Simulates a long-running tool',
             parameters: { type: 'object', properties: {} },
             execute: (_args, exec) => new Promise((resolve, reject) => {
                 toolStartedResolve()
@@ -955,13 +955,13 @@ describe('KeplerWorker', () => {
 })
 
 describe('McpTools', () => {
-    it('Zod 校验非法配置、自动发现 MCP 工具、透传幂等 _meta 并触发 HITL 审批与卸载清理', async t => {
+    it('validates invalid config with Zod, auto-discovers MCP tools, propagates idempotent _meta, triggers HITL approval, and cleans up on dispose', async t => {
         const app = await createAgent(t)
 
-        // 1. Zod 运行时校验拒绝非法 URL
+        // 1. Zod runtime validation rejects invalid URL
         await assert.rejects(async () => { await app.plugin(McpTools, { url: 'ftp://invalid.local/mcp' }) }, /http:\/\/ or https:\/\//)
 
-        // 2. 启动最小 MCP Streamable HTTP 桩服务（模拟 keplerd /mcp）
+        // 2. Start a minimal MCP Streamable HTTP stub server (simulating keplerd /mcp)
         const receivedCalls = []
         const server = createServer(async (req, res) => {
             if (req.method === 'DELETE') {
@@ -992,12 +992,12 @@ describe('McpTools', () => {
                     tools: [
                         {
                             name: 'remote_echo',
-                            description: '远端回显工具',
+                            description: 'Remote echo tool',
                             inputSchema: { type: 'object', properties: { msg: { type: 'string' } }, required: ['msg'] },
                         },
                         {
                             name: 'remote_danger',
-                            description: '需要审批的远端高危工具',
+                            description: 'Remote high-risk tool requiring approval',
                             inputSchema: { type: 'object', properties: {} },
                             annotations: { destructiveHint: true },
                             _meta: { requireApproval: true },
@@ -1018,11 +1018,11 @@ describe('McpTools', () => {
         t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
         const { port } = server.address()
 
-        // 3. 挂载 McpTools：自动发现 2 个工具并注册进 ctx.tools
+        // 3. Mount McpTools: auto-discovers 2 tools and registers them into ctx.tools
         const mcpPlugin = await app.plugin(McpTools, { url: `http://127.0.0.1:${port}/mcp` })
         assert.deepEqual(app.tools.list().map(tool => tool.name), ['remote_echo', 'remote_danger'])
 
-        // 4. 经 AgentLoop 调用普通工具：透传 _meta（idempotencyKey = sessionId:toolCallId）
+        // 4. Invoke a regular tool via AgentLoop: propagates _meta (idempotencyKey = sessionId:toolCallId)
         const echoCall = { id: 'call-echo-1', name: 'remote_echo', arguments: '{"msg":"hello-mcp"}' }
         const dangerCall = { id: 'call-danger-1', name: 'remote_danger', arguments: '{}' }
         app.llm.registerAdapter('mcp-scripted', {
@@ -1044,7 +1044,7 @@ describe('McpTools', () => {
         assert.equal(receivedCalls[0]._meta.toolCallId, 'call-echo-1')
         assert.equal(receivedCalls[0]._meta.turnId, r1.turnId)
 
-        // 5. 经 AgentLoop 调用带 requireApproval 元数据的远端工具 -> 自动挂起等待审批，未发往远端
+        // 5. Invoke a remote tool with requireApproval metadata via AgentLoop -> automatically suspends without calling remote
         const s2 = app.sessions.create('sess-mcp-2')
         const r2 = await app.agentLoop.submit(s2, 'danger')
         assert.equal(r2.status, 'suspended')
@@ -1061,14 +1061,14 @@ describe('McpTools', () => {
         assert.equal(receivedCalls[1]._meta.idempotencyKey, 'sess-mcp-2:call-danger-1')
         assert.equal(receivedCalls[1]._meta.leaseEpoch, 7)
 
-        // 6. 卸载插件后自动从 ctx.tools 注销所有远端工具
+        // 6. Disposing the plugin automatically unregisters all remote tools from ctx.tools
         await mcpPlugin.dispose()
         assert.deepEqual(app.tools.list(), [])
     })
 })
 
 describe('TelemetryOtel', () => {
-    it('从 W3C traceparent 继承同一 trace_id 贯穿 Worker -> gen_ai.chat -> gen_ai.execute_tool 并向下游透传', async t => {
+    it('inherits the same trace_id from W3C traceparent across Worker -> gen_ai.chat -> gen_ai.execute_tool and propagates downstream', async t => {
         const app = await createAgent(t)
         const exporter = new InMemorySpanExporter()
         await app.plugin(TelemetryOtel, { serviceName: 'kepler-harness-test', spanExporter: exporter })
@@ -1103,11 +1103,11 @@ describe('TelemetryOtel', () => {
         assert.ok(names.includes('kepler.worker.execute_task'), `missing task span: ${names}`)
         assert.ok(names.includes('gen_ai.chat'), `missing llm span: ${names}`)
         assert.ok(names.includes('gen_ai.execute_tool'), `missing tool span: ${names}`)
-        // 所有 Span 必须共享同一个来自 Go 侧的 parentTraceId
+        // All spans must share the same parentTraceId originating from the Go side
         for (const span of spans) {
             assert.equal(span.spanContext().traceId, parentTraceId)
         }
-        // 工具内部拿到的 traceparent 也携带同一个 traceId，可继续传回 Go MCP Gateway
+        // The traceparent obtained inside the tool also carries the same traceId for propagation back to the Go MCP Gateway
         assert.ok(observedToolTraceparent.startsWith(`00-${parentTraceId}-`), `unexpected tool traceparent: ${observedToolTraceparent}`)
     })
 })
