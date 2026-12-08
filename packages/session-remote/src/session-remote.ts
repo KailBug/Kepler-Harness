@@ -1,5 +1,5 @@
-// 托管模式远端持久化插件：挂载在 session/persist waterfall 上，
-// 在事件落入本地内存或执行任何工具前，先经 Connect-RPC AppendEvents（携带 leaseId + epoch）写入 Kepler。
+// Managed-mode remote persistence plugin: attaches to the session/persist waterfall,
+// writing events to Kepler via Connect-RPC AppendEvents (with leaseId + epoch) before committing to local memory or executing any tools.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import { createClient, type Client } from '@connectrpc/connect'
@@ -16,11 +16,11 @@ export interface LeaseBinding {
 }
 
 export interface Config {
-    // Kepler 服务端地址，例如 http://127.0.0.1:8080（与 client 二选一）
+    // Kepler server address, e.g. http://127.0.0.1:8080 (either baseUrl or client must be provided)
     baseUrl?: string
-    // 可直接注入 Connect-RPC 客户端（方便与 @kepler/worker 共用连接或在单测中 mock）
+    // Optional pre-configured Connect-RPC client (useful for sharing a connection with @kepler/worker or mocking in unit tests)
     client?: WorkerRpcClient
-    // 为 true 时，没有绑定 lease 的会话写入将直接报错
+    // When true, writes for sessions without a bound lease will throw an error immediately
     strict?: boolean
 }
 
@@ -79,7 +79,7 @@ export class RemoteSessionStore extends Service {
         ctx.effect(() => () => this.leases.clear())
     }
 
-    // 为当前正在执行的会话绑定 Kepler 租约；返回解绑函数，任务结束时必须调用。
+    // Binds a Kepler lease to the currently executing session; returns an unbind callback that must be called when the task ends.
     bindLease(sessionId: string, lease: LeaseBinding): () => void {
         this.leases.set(sessionId, lease)
         return () => {
