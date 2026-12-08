@@ -1,43 +1,43 @@
-// Kepler 用户面协议 v0。
+// Kepler User-Plane Protocol v0.
 //
-// 这是 Harness 本地 webserver 与 Kepler（keplerd）用户面接口共用的语义：
-// 同样的资源（Session / Event）、同样的命令（提交消息 / 审批 / 取消）、同样的事件流（SSE + seq 续传）。
-// 后续会以 Kepler 仓库 proto/kepler/v1 中的 protobuf 定义为准，这里的字段名与之一一对应。
-// 本包只有类型，没有运行时代码，前端和服务端都可以 `import type`。
+// Shared semantics between the local Harness webserver and Kepler (keplerd) user-plane APIs:
+// identical resources (Session / Event), commands (submit message / approve / cancel), and event stream (SSE + seq resumption).
+// Future versions will follow the protobuf definitions under proto/kepler/v1 in the Kepler repository, with 1:1 matching field names.
+// This package contains types only and zero runtime code, so both frontend and server can use `import type`.
 
 export const PROTOCOL_VERSION = 'v0'
 
-// ---------- 资源 ----------
+// ---------- Resources ----------
 
 export type SessionStatus = 'idle' | 'running' | 'waiting_approval'
 
 export interface SessionInfo {
     id: string
-    // 由第一条用户消息推导，没有消息时为空字符串
+    // Derived from the first user message; empty string when there are no messages
     title: string
     status: SessionStatus
     createdAt: number
     updatedAt: number
-    // 已持久化的最后一条事件序号，没有事件时为 0
+    // Sequence number of the last persisted event; 0 when there are no events
     lastSeq: number
 }
 
 export interface ToolCall {
     id: string
     name: string
-    // JSON 字符串
+    // JSON string
     arguments: string
 }
 
-// Turn 的结束状态：
-// - completed：模型给出了最终回答
-// - max-steps：达到最大步数被截停
-// - suspended：等待人工审批（可恢复）
-// - failed：执行出错（可恢复/重试）
-// - cancelled：被用户取消或被新输入取代
+// Terminal status of a Turn:
+// - completed: the model produced a final answer
+// - max-steps: stopped after reaching the maximum step limit
+// - suspended: waiting for human approval (resumable)
+// - failed: execution error (resumable / retryable)
+// - cancelled: cancelled by the user or superseded by new input
 export type TurnStatus = 'completed' | 'max-steps' | 'suspended' | 'failed' | 'cancelled'
 
-// 持久化事件的载荷。会话 = 这些事件组成的只追加日志。
+// Persisted event payload. A session = an append-only log of these events.
 export type SessionEventPayload =
     | { type: 'user'; text: string }
     | { type: 'assistant'; text: string; toolCalls?: ToolCall[] }
@@ -48,7 +48,7 @@ export type SessionEventPayload =
 
 export type SessionEventType = SessionEventPayload['type']
 
-// 事件信封：每条持久化事件都带有全局唯一 id、会话内单调递增的 seq 和所属 turnId。
+// Event envelope: every persisted event carries a globally unique id, per-session monotonically increasing seq, and its turnId.
 export type SessionEvent = SessionEventPayload & {
     id: string
     seq: number
@@ -57,30 +57,30 @@ export type SessionEvent = SessionEventPayload & {
     ts: number
 }
 
-// ---------- 事件流（GET /api/sessions/:id/events，SSE） ----------
+// ---------- Event Stream (GET /api/sessions/:id/events, SSE) ----------
 //
-// SSE 的 event 字段取下面的键名，data 字段是对应值的 JSON。
-// 只有 `event` 帧带 SSE id（= seq），断线重连时浏览器会自动带上 Last-Event-ID，
-// 服务端据此补发 seq 更大的事件；`delta` / `status` 是瞬时帧，不补发。
+// The SSE `event` field uses the keys below, and the `data` field holds the JSON of the corresponding value.
+// Only `event` frames carry an SSE id (= seq); on reconnect the browser automatically sends Last-Event-ID
+// so the server can replay events with higher seq. `delta` / `status` are ephemeral frames and are not replayed.
 export interface StreamFrames {
-    // 一条已持久化的事件
+    // A persisted event
     event: SessionEvent
-    // 模型流式输出的文本片段，最终文本以随后到达的 assistant 事件为准
+    // Streaming text delta from the model; the subsequent assistant event is authoritative for final text
     delta: { turnId: string; text: string }
-    // 会话状态变化；error 用于报告无法写入事件日志的错误
+    // Session status change; error reports failures that cannot be written to the event log
     status: { status: SessionStatus; error?: string }
 }
 
 export type StreamFrameName = keyof StreamFrames
 
-// ---------- 命令 ----------
+// ---------- Commands ----------
 
 // POST /api/sessions -> 201
 export interface CreateSessionResponse {
     session: SessionInfo
 }
 
-// GET /api/sessions -> 200（按 updatedAt 倒序）
+// GET /api/sessions -> 200 (sorted by updatedAt descending)
 export interface ListSessionsResponse {
     sessions: SessionInfo[]
 }
@@ -91,7 +91,7 @@ export interface GetSessionResponse {
     events: SessionEvent[]
 }
 
-// POST /api/sessions/:id/messages -> 202（立即返回，不等待 Turn 结束）
+// POST /api/sessions/:id/messages -> 202 (returns immediately without waiting for turn completion)
 export interface SendMessageRequest {
     text: string
 }
@@ -108,7 +108,7 @@ export interface ResolveApprovalRequest {
 
 // POST /api/sessions/:id/cancel -> 202
 
-// 所有 4xx / 5xx 的响应体
+// Response body for all 4xx / 5xx errors
 export type ErrorCode = 'bad_request' | 'not_found' | 'conflict' | 'internal'
 
 export interface ErrorResponse {
