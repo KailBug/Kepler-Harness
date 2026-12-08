@@ -25,7 +25,7 @@ export declare type ToolCall = Message<"kepler.v1.ToolCall"> & {
   name: string;
 
   /**
-   * JSON 字符串格式的工具入参
+   * Tool input arguments in JSON string format
    *
    * @generated from field: string arguments = 3;
    */
@@ -185,7 +185,7 @@ export declare type TurnEndedEvent = Message<"kepler.v1.TurnEndedEvent"> & {
 export declare const TurnEndedEventSchema: GenMessage<TurnEndedEvent>;
 
 /**
- * 不可变事件信封：会话 = 这些事件组成的只追加日志
+ * Immutable event envelope: a session = an append-only log of these events
  *
  * @generated from message kepler.v1.SessionEvent
  */
@@ -264,7 +264,7 @@ export declare type SessionEvent = Message<"kepler.v1.SessionEvent"> & {
 export declare const SessionEventSchema: GenMessage<SessionEvent>;
 
 /**
- * 会话元信息（Kepler 侧在 Harness 子集基础上补充多 Agent 与运行态字段）
+ * Session metadata (Kepler extends the Harness subset with multi-Agent and runtime fields)
  *
  * @generated from message kepler.v1.SessionInfo
  */
@@ -305,7 +305,7 @@ export declare type SessionInfo = Message<"kepler.v1.SessionInfo"> & {
   lastSeq: bigint;
 
   /**
-   * 以下为 Kepler 运行态字段，供控制台展示故障接管与归属
+   * The following are Kepler runtime fields for console display of failover and ownership
    *
    * @generated from field: string active_worker_id = 8;
    */
@@ -324,7 +324,7 @@ export declare type SessionInfo = Message<"kepler.v1.SessionInfo"> & {
 export declare const SessionInfoSchema: GenMessage<SessionInfo>;
 
 /**
- * 会话级运行状态（与 Harness @kepler/protocol 保持语义一致）
+ * Session-level runtime status (semantically aligned with Harness @kepler/protocol)
  *
  * @generated from enum kepler.v1.SessionStatus
  */
@@ -356,7 +356,7 @@ export enum SessionStatus {
 export declare const SessionStatusSchema: GenEnum<SessionStatus>;
 
 /**
- * 单个 Turn 的终结状态
+ * Terminal status of a single Turn
  *
  * @generated from enum kepler.v1.TurnStatus
  */
