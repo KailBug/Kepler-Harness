@@ -2,32 +2,32 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, LlmAdapter, Message, StreamChunk, ToolCall } from '@kepler/llm'
 
 export interface ModelCapabilities {
-    // 是否支持流式 SSE 输出；false 时改用 stream: false 非流式 JSON（默认 true）
+    // Whether SSE streaming output is supported; when false, uses non-streaming JSON (stream: false) (default: true)
     streaming?: boolean
-    // 是否支持 OpenAI function tool calling；false 时请求体不携带 tools（默认 true）
+    // Whether OpenAI function tool calling is supported; when false, tools are omitted from the request body (default: true)
     toolCalling?: boolean
-    // 携带 tools 请求时是否附带 thinking: { type: 'disabled' }（DeepSeek 推理模型兼容项，默认 false）
+    // Whether to include thinking: { type: 'disabled' } when sending tools (DeepSeek reasoning model compatibility, default: false)
     disableThinkingOnTools?: boolean
-    // 流式请求是否附带 stream_options: { include_usage: true }（默认 false，避免部分兼容厂商拒收）
+    // Whether streaming requests include stream_options: { include_usage: true } (default: false to avoid rejection by some compatible providers)
     includeUsage?: boolean
-    // 是否校验 tool_calls.function.arguments 为合法 JSON 对象，拦截截断参数（默认 true）
+    // Whether to validate that tool_calls.function.arguments is a valid JSON object to catch truncated arguments (default: true)
     validateToolArguments?: boolean
 }
 
 export interface RetryConfig {
-    // 最多重试次数（不含首次请求，默认 2）
+    // Maximum number of retries (excluding the initial request, default: 2)
     maxRetries?: number
-    // 初始指数退避毫秒数（默认 150）
+    // Initial exponential backoff delay in milliseconds (default: 150)
     baseDelayMs?: number
-    // 最大退避毫秒数（含 Retry-After 上限，默认 10_000）
+    // Maximum backoff delay in milliseconds, including Retry-After cap (default: 10_000)
     maxDelayMs?: number
-    // 是否对 HTTP 429 重试（自动遵守 Retry-After，默认 true）
+    // Whether to retry on HTTP 429 (automatically honors Retry-After, default: true)
     retryOn429?: boolean
-    // 是否对 HTTP 500/502/503/504 临时错误重试（默认 true）
+    // Whether to retry on transient HTTP 500/502/503/504 errors (default: true)
     retryOn5xx?: boolean
-    // 尚未产出任何 chunk 前遇到流提前中断 / 畸形 JSON / 截断工具入参时是否自动重试（默认 false）
+    // Whether to automatically retry on premature stream EOF / malformed JSON / truncated tool arguments before any chunk is emitted (default: false)
     retryOnProtocolError?: boolean
-    // 退避随机抖动比例（0~1，默认 0.1）
+    // Random jitter ratio for backoff (0-1, default: 0.1)
     jitterRatio?: number
 }
 
@@ -214,7 +214,7 @@ function finalizeToolCall(call: ToolCall, label: string, validateToolArguments: 
     return call
 }
 
-// OpenAI 兼容 SSE 流解析：处理跨网络分块、UTF-8 跨分块边界、取消中断与畸形 JSON 帧容错。
+// OpenAI-compatible SSE stream parser: handles cross-chunk framing, UTF-8 multi-byte boundaries, abort cancellation, and malformed JSON tolerance.
 async function* readEvents(
     body: ReadableStream<Uint8Array>,
     label: string,
