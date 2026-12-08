@@ -1,14 +1,14 @@
-// Harness 的本地网页入口。
+// Local web entry point for Harness.
 //
-// 命令与事件流分离，语义与 Kepler 用户面一致（见 @kepler/protocol）：
+// Commands and event streams are separated, matching Kepler user-plane semantics (see @kepler/protocol):
 //   - GET  /api/sessions
 //   - POST /api/sessions
 //   - GET  /api/sessions/:id
-//   - GET  /api/sessions/:id/events?since=seq   (SSE，支持 Last-Event-ID 断线续传)
-//   - POST /api/sessions/:id/messages           (提交输入，202 立即返回 turnId)
-//   - POST /api/sessions/:id/approvals/:toolCallId (HITL 审批，202 恢复执行)
-//   - POST /api/sessions/:id/resume             (失败后重试 / 恢复执行)
-//   - POST /api/sessions/:id/cancel             (取消当前 Turn)
+//   - GET  /api/sessions/:id/events?since=seq   (SSE, supports Last-Event-ID resumption)
+//   - POST /api/sessions/:id/messages           (submits input, returns 202 with turnId immediately)
+//   - POST /api/sessions/:id/approvals/:toolCallId (HITL approval, returns 202 and resumes execution)
+//   - POST /api/sessions/:id/resume             (retry after failure / resume execution)
+//   - POST /api/sessions/:id/cancel             (cancels the current Turn)
 
 import type { Context } from '@deepseek-ai/cordis'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -30,11 +30,11 @@ export interface ListenInfo {
 export interface Config {
     port?: number
     host?: string
-    // 前端构建产物目录（里面要有 index.html）。不配置则只提供 API。
+    // Frontend build output directory (must contain index.html). When omitted, serves API routes only.
     staticDir?: string
-    // SSE 心跳间隔，防止代理断开空闲连接
+    // SSE heartbeat interval to keep proxies from closing idle connections
     heartbeatMs?: number
-    // 服务开始监听后的回调（测试使用 port: 0 时可拿到实际地址）
+    // Callback invoked once the server starts listening (useful when tests pass port: 0 to obtain the bound address)
     onListen?: (info: ListenInfo) => void
 }
 
@@ -71,7 +71,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         }
     }
 
-    // 每个 SSE 连接一个订阅者
+    // One subscriber per SSE connection
     type Send = <K extends StreamFrameName>(name: K, data: StreamFrames[K], id?: number) => void
     const subscribers = new Map<string, Set<Send>>()
     const broadcast = <K extends StreamFrameName>(sessionId: string, name: K, data: StreamFrames[K], id?: number) => {
@@ -133,7 +133,7 @@ export async function apply(ctx: Context, config: Config = {}) {
             res.write(`${id !== undefined ? `id: ${id}\n` : ''}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
         }
         res.write('retry: 2000\n\n')
-        // 补发和注册订阅在同一个同步块里完成，中间不会漏掉事件
+        // Replay and subscriber registration occur in the same synchronous block so no events are missed in between
         for (const event of session.eventsSince(since)) send('event', event, event.seq)
         send('status', { status: sessionStatus(session) })
 
@@ -233,10 +233,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     })
     const addr = server.address() as AddressInfo
     const listenInfo: ListenInfo = { host: addr.address, port: addr.port, url: `http://${addr.address}:${addr.port}` }
-    logger.info(`网页端已启动：${listenInfo.url}`)
+    logger.info(`Web server listening at ${listenInfo.url}`)
     onListen?.(listenInfo)
 
-    // 插件卸载时中止运行中的 Turn 并关闭所有连接
+    // Abort in-flight turns and close all connections when the plugin is disposed
     ctx.effect(() => () => new Promise<void>((resolve) => {
         for (const abort of running.values()) abort.abort()
         server.closeAllConnections()
