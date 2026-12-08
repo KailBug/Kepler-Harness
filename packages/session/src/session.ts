@@ -1,6 +1,6 @@
-// 会话 = 一条只追加的事件日志。发给模型的消息列表，是从日志推导出来的。
-// 每条事件带有全局 id、会话内单调递增的 seq 和所属 turnId；
-// 写入前经过 session/persist waterfall（Write-Ahead），落盘失败不会污染内存日志。
+// Session = an append-only event log. Messages sent to the model are derived from this log.
+// Each event has a global id, a per-session monotonically increasing seq, and its turnId;
+// writes pass through the session/persist waterfall (Write-Ahead) so persistence failures never pollute in-memory logs.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import type { Message } from '@kepler/llm'
@@ -62,7 +62,7 @@ export class Session {
         return this.log.at(-1)?.turnId
     }
 
-    // Write-Ahead 追加事件：串行分配 seq，先通过 session/persist 落盘，再写入内存并广播。
+    // Write-Ahead append: serially assigns seq, persists via session/persist first, then writes to memory and broadcasts.
     append(payload: SessionEventPayload, turnId?: string): Promise<SessionEvent> {
         const task = this.writeTail.catch(() => {}).then(async () => {
             const resolvedTurnId = turnId ?? this.currentTurnId ?? crypto.randomUUID()
@@ -87,7 +87,7 @@ export class Session {
         return this.log.filter(event => event.seq > sinceSeq)
     }
 
-    // 返回当前尚未收到 approval-resolved 的审批请求
+    // Returns approval requests that have not yet received a matching approval-resolved event
     pendingApprovals(): Extract<SessionEvent, { type: 'approval-requested' }>[] {
         const pending = new Map<string, Extract<SessionEvent, { type: 'approval-requested' }>>()
         for (const event of this.log) {
@@ -97,7 +97,7 @@ export class Session {
         return [...pending.values()]
     }
 
-    // 从日志推导出发给模型的消息（审批与轮次控制事件不进入模型上下文）
+    // Derives model messages from the log (approval and turn-control events are excluded from model context)
     deriveMessages(): Message[] {
         const messages: Message[] = []
         for (const event of this.log) {
@@ -124,7 +124,7 @@ export class SessionStore extends Service {
         return session
     }
 
-    // 从已有事件日志恢复会话（用于进程重启后本地恢复或 Worker 接管任务）
+    // Restores a session from an existing event log (for local recovery after restart or Worker task takeover)
     restore(id: string, events: SessionEvent[]) {
         const session = new Session(this.ctx, id, events)
         this.sessions.set(id, session)
