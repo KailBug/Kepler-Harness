@@ -1,7 +1,7 @@
-// Harness 独立运行入口：创建根 ctx，把插件挂上去。整个 Agent 就是一棵插件树。
+// Standalone entry point for Harness: creates root ctx and attaches plugins. The entire Agent is a plugin tree.
 // npm run build:web && npm start
-// 环境变量：LLM_PROVIDER（openai|mock|deepseek）、OPENAI_BASE_URL / KEPLER_MOCKLLM_URL、OPENAI_API_KEY、OPENAI_MODEL、
-//           DEEPSEEK_API_KEY、DEEPSEEK_BASE_URL、DEEPSEEK_MODEL、PORT、HOST
+// Environment variables: LLM_PROVIDER (openai|mock|deepseek), OPENAI_BASE_URL / KEPLER_MOCKLLM_URL, OPENAI_API_KEY, OPENAI_MODEL,
+//                        DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, PORT, HOST
 
 import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url'
 const env = process.env
 const app = new Context()
 
-// Cordis 的 logger 默认只写缓冲区，这里把日志打到控制台
+// Cordis logger only writes to an internal buffer by default; export logs to the console here
 app.logger.exporter({
     export: ({ type, name, args }) => {
         const [format = '', ...rest] = args
-        const line = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${type.toUpperCase()} ${name}`
+        const line = `[${new Date().toLocaleTimeString('en-US', { hour12: false })}] ${type.toUpperCase()} ${name}`
         console[type === 'debug' ? 'log' : type](line, format, ...rest)
     },
 })
@@ -26,16 +26,16 @@ const openAIConfig = openai.openAIConfigFromEnv(env)
 const deepseekApiKey = env.DEEPSEEK_API_KEY?.trim()
 const activeProvider = openAIConfig ? (openAIConfig.provider ?? 'openai') : (deepseekApiKey ? 'deepseek' : undefined)
 
-// 1. 核心套件：llm、sessions、tools、systemPrompt、agentLoop
+// 1. Core suite: llm, sessions, tools, systemPrompt, agentLoop
 await app.plugin(agentSpine, {
     agent: activeProvider ? { provider: activeProvider } : {},
 })
 
-// 2. 模型适配器（支持通用 OpenAI 兼容 / Mock LLM 与 DeepSeek 预设）
+// 2. Model adapters (supports generic OpenAI-compatible / Mock LLM and DeepSeek preset)
 if (openAIConfig) {
     await app.plugin(openai, openAIConfig)
     app.logger('web').info(
-        '已启用 OpenAI 兼容适配器：provider=%s, baseURL=%s, model=%s',
+        'Enabled OpenAI-compatible adapter: provider=%s, baseURL=%s, model=%s',
         openAIConfig.provider ?? 'openai',
         openAIConfig.baseURL,
         openAIConfig.model,
@@ -43,10 +43,10 @@ if (openAIConfig) {
 } else if (deepseekApiKey) {
     await app.plugin(deepseek, { apiKey: deepseekApiKey, baseURL: env.DEEPSEEK_BASE_URL, model: env.DEEPSEEK_MODEL })
 } else {
-    app.logger('web').warn('未设置 OPENAI_BASE_URL / KEPLER_MOCKLLM_URL / DEEPSEEK_API_KEY，请在 .env 中配置后重启')
+    app.logger('web').warn('OPENAI_BASE_URL / KEPLER_MOCKLLM_URL / DEEPSEEK_API_KEY is not set; please configure .env and restart')
 }
 
-// 3. 入口：网页服务
+// 3. Entry point: web server
 await app.plugin(webserver, {
     port: Number(env.PORT ?? 3000),
     host: env.HOST ?? '127.0.0.1',
