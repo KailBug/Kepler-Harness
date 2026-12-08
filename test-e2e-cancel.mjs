@@ -1,8 +1,8 @@
-// M2-W1-S5 端到端跨语言取消验收测试：
-// 真实 Go keplerd（Connect-RPC + HTTP/SSE + MCP Gateway）+ 真实 TS Kepler-Harness Worker。
-// 覆盖：长耗时模型流与长耗时工具运行中调用 POST /api/sessions/{id}/cancel ->
-//       Worker 通过 RenewLease.cancel_requested 触发 AbortController -> 几秒内停止 ->
-//       SSE 收到 turn-ended(cancelled) + idle -> 会话事件流完整且可继续下一轮对话。
+// M2-W1-S5 cross-language end-to-end cancellation acceptance test:
+// Real Go keplerd (Connect-RPC + HTTP/SSE + MCP Gateway) + real TS Kepler-Harness Worker.
+// Covers: calling POST /api/sessions/{id}/cancel during a long-running model stream or long-running tool ->
+//         Worker triggers AbortController via RenewLease.cancel_requested -> stops within seconds ->
+//         SSE receives turn-ended(cancelled) + idle -> session event stream stays intact and can continue next turns.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -25,7 +25,7 @@ async function waitHealthy(url, timeoutMs = 10_000) {
             const res = await fetch(`${url}/healthz`)
             if (res.ok) return
         } catch {
-            // 等待 keplerd 启动
+            // Wait for keplerd to start
         }
         await new Promise(r => setTimeout(r, 80))
     }
@@ -71,9 +71,9 @@ async function readSseUntil(url, stopWhen) {
     return frames
 }
 
-describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortController)', () => {
-    it('运行中取消能迅速中断模型流与长耗时工具，SSE 事件流完整且会话可继续后续对话', async t => {
-        assert.ok(existsSync(KEPLERD_BIN), `未找到 keplerd 二进制：${KEPLERD_BIN}`)
+describe('Kepler M2-W1-S5 cross-language cancellation E2E (keplerd + TS Worker AbortController)', () => {
+    it('cancelling mid-execution promptly aborts model streams and long-running tools, keeping SSE intact and session reusable', async t => {
+        assert.ok(existsSync(KEPLERD_BIN), `keplerd binary not found: ${KEPLERD_BIN}`)
 
         const keplerd = spawn(KEPLERD_BIN, [], {
             env: {
@@ -99,10 +99,10 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
         let streamStarted = new Promise(r => { streamStartedResolve = r })
         let toolStarted = new Promise(r => { toolStartedResolve = r })
 
-        await app.plugin(agentSpine, { persona: '你是 Kepler 取消测试助手。' })
+        await app.plugin(agentSpine, { persona: 'You are the Kepler cancellation test assistant.' })
         app.tools.register({
             name: 'long_sleep',
-            description: '模拟 15s 长耗时工具',
+            description: 'Simulates a 15s long-running tool',
             parameters: { type: 'object', properties: {} },
             execute: (_args, exec) => new Promise((resolve, reject) => {
                 toolStartedResolve()
@@ -119,7 +119,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
                 const last = messages.at(-1)
                 if (last.role === 'user' && last.content === 'slow-stream') {
                     streamStartedResolve()
-                    yield { type: 'text', text: '开始长输出…' }
+                    yield { type: 'text', text: 'Starting long output...' }
                     await new Promise((resolve, reject) => {
                         const timer = setTimeout(resolve, 15_000)
                         signal?.addEventListener('abort', () => {
@@ -128,7 +128,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
                             reject(signal.reason ?? new Error('stream aborted'))
                         }, { once: true })
                     })
-                    yield { type: 'text', text: '不应该到达这里' }
+                    yield { type: 'text', text: 'Should never reach here' }
                     return
                 }
                 if (last.role === 'user' && last.content === 'slow-tool') {
@@ -145,7 +145,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
             waitTimeoutMs: 1000,
         })
 
-        // 创建会话
+        // Create session
         const createRes = await fetch(`${BASE_URL}/api/sessions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -154,7 +154,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
         assert.equal(createRes.status, 201)
         const { session } = await createRes.json()
 
-        // 场景 1：模型流式输出中途取消
+        // Scenario 1: cancel mid-stream during model streaming output
         const sse1 = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events?since=0`,
             (f, all) => f.event === 'status' && f.data.status === 'idle' && all.some(x => x.event === 'event' && x.data.type === 'turn-ended'),
@@ -172,7 +172,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
         assert.equal(cancel1.status, 202)
         const frames1 = await sse1
 
-        // 等待 Worker 收到 RenewLease.cancelRequested 并触发 streamAborted
+        // Wait for Worker to receive RenewLease.cancelRequested and trigger streamAborted
         const deadline1 = Date.now() + 2000
         while (!streamAborted && Date.now() < deadline1) {
             await new Promise(r => setTimeout(r, 30))
@@ -181,7 +181,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
         assert.ok(Date.now() - cancel1Start < 2500, 'stream cancellation should complete within 2.5s')
         assert.ok(frames1.some(f => f.event === 'event' && f.data.type === 'turn-ended' && f.data.status === 'cancelled'))
 
-        // 场景 2：长耗时工具执行中途取消
+        // Scenario 2: cancel mid-execution during a long-running tool
         const sse2 = readSseUntil(
             `${BASE_URL}/api/sessions/${session.id}/events?since=2`,
             (f, all) => f.event === 'status' && f.data.status === 'idle' && all.some(x => x.event === 'event' && x.data.type === 'turn-ended'),
@@ -207,7 +207,7 @@ describe('Kepler M2-W1-S5 跨语言取消贯通 E2E (keplerd + TS Worker AbortCo
         assert.ok(Date.now() - cancel2Start < 2500, 'tool cancellation should complete within 2.5s')
         assert.ok(frames2.some(f => f.event === 'event' && f.data.type === 'turn-ended' && f.data.status === 'cancelled'))
 
-        // 场景 3：取消后同一会话发送正常消息能够完整执行并收口，且全部事件 seq 连续无洞
+        // Scenario 3: after cancellation, sending a normal message in the same session completes cleanly with contiguous seq numbers
         const msg3 = await fetch(`${BASE_URL}/api/sessions/${session.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
