@@ -1,4 +1,4 @@
-// 把扁平的事件日志整理成界面上的条目：用户消息、模型回答、工具卡片、Turn 结束标记。
+// Transforms the flat event log into UI timeline items: user messages, assistant responses, tool cards, and turn-ended markers.
 
 import type { SessionEvent, ToolCall, TurnStatus } from '@kepler/protocol'
 
@@ -60,7 +60,7 @@ export function buildTimeline(events: SessionEvent[]): TimelineItem[] {
                 break
         }
     }
-    // 只有最后一条 Turn 结束标记可能需要操作按钮（例如失败后重试）
+    // Only the final turn-ended marker may need action buttons (such as retry after failure)
     const last = items[lastEnded]
     if (last?.kind === 'turn-ended' && lastEnded === items.length - 1) last.last = true
     return items
