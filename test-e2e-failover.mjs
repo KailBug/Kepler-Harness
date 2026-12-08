@@ -1,12 +1,12 @@
-// W4 Step 4 真实多进程 Worker kill -9 崩溃恢复与幂等防重入端到端测试：
-// 同时拉起真实 PostgreSQL 16 + 真实 Go keplerd + 2 个独立 OS 进程 TS Worker（Worker A 与 Worker B）。
+// W4 Step 4 real multi-process Worker kill -9 crash recovery and idempotency E2E test:
+// Spawns real PostgreSQL 16 + real Go keplerd + 2 separate OS-process TS Workers (Worker A and Worker B).
 //
-// 验证两个最具破坏性的宕机临界点：
-//   场景 A（外部副作用已完成、tool-result 尚未写回 PG 时 SIGKILL Worker A）：
-//     Worker B 在租约过期后以 epoch=2 接管，重放同一 Idempotency-Key 命中 PG 幂等缓存，
-//     上游计费接口仍仅命中 1 次（零重复扣费），任务 100% 恢复完成。
-//   场景 B（多工具调用中第 1 个工具已落盘、第 2 个工具未执行时 SIGKILL Worker A）：
-//     Worker B 以 epoch=2 接管，跳过已落盘的第 1 个工具（不重复进沙箱），仅执行第 2 个工具并完成任务。
+// Verifies two of the most destructive crash points:
+//   Scenario A (SIGKILL Worker A after external side effect finishes, before tool-result is written back to PG):
+//     Worker B takes over at epoch=2 after lease expiry, replays the same Idempotency-Key hitting the PG idempotency cache;
+//     the upstream billing endpoint is still hit only once (zero double charges) and the task recovers 100%.
+//   Scenario B (SIGKILL Worker A after the 1st tool in a multi-tool call is persisted and before the 2nd tool runs):
+//     Worker B takes over at epoch=2, skips the already persisted 1st tool (without re-entering the sandbox), and executes only the 2nd tool to finish.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -31,7 +31,7 @@ async function waitHealthy(url, logs, timeoutMs = 10_000) {
             const res = await fetch(`${url}/healthz`)
             if (res.ok) return
         } catch {
-            // 等待服务拉起
+            // Wait for service startup
         }
         await new Promise(r => setTimeout(r, 100))
     }
@@ -73,7 +73,7 @@ function spawnWorkerProcess(env) {
     const hardKill = () => new Promise(done => {
         if (child.exitCode !== null || child.signalCode !== null) return done()
         child.once('exit', () => done())
-        // 真实强杀（Linux SIGKILL / Windows TerminateProcess），跳过任何清理回调
+        // Hard kill (Linux SIGKILL / Windows TerminateProcess), bypassing any cleanup handlers
         child.kill('SIGKILL')
     })
 
@@ -96,12 +96,12 @@ async function waitForSessionIdle(sessionId, minSeq, timeoutMs = 25_000) {
     throw new Error(`session ${sessionId} did not settle to idle (minSeq=${minSeq}): ${await finalRes.text()}`)
 }
 
-describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等防重入', () => {
-    it('场景 A（副作用后、tool-result 落盘前 SIGKILL）与场景 B（多工具中途 SIGKILL）均 100% 恢复且零重复副作用', async t => {
-        assert.ok(existsSync(KEPLERD_BIN), `未找到 keplerd 二进制：${KEPLERD_BIN}`)
-        assert.ok(existsSync(WORKER_SCRIPT), `未找到子进程脚本：${WORKER_SCRIPT}`)
+describe('Kepler W4 Step 4 real multi-Worker kill -9 crash recovery and idempotency protection', () => {
+    it('Scenario A (SIGKILL after side effect, before tool-result persist) and Scenario B (SIGKILL mid multi-tool) both recover 100% with zero duplicate side effects', async t => {
+        assert.ok(existsSync(KEPLERD_BIN), `keplerd binary not found: ${KEPLERD_BIN}`)
+        assert.ok(existsSync(WORKER_SCRIPT), `child worker script not found: ${WORKER_SCRIPT}`)
 
-        // 1. 启动受控上游计费服务，按 orderId 精确计数
+        // 1. Start a controlled upstream billing service with exact hit counting per orderId
         const hitsByOrder = new Map()
         const upstream = createServer(async (req, res) => {
             let body = ''
@@ -125,7 +125,7 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
             requireApproval: false,
         }])
 
-        // 2. 启动真实 Go keplerd（短租约 KEPLER_LEASE_TTL=2s，加快接管验收）
+        // 2. Start real Go keplerd (short lease KEPLER_LEASE_TTL=2s to speed up takeover verification)
         const keplerdLogs = []
         const keplerd = spawn(KEPLERD_BIN, [], {
             env: {
@@ -147,7 +147,7 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
         await waitHealthy(BASE_URL, keplerdLogs)
 
         // =========================================================================
-        // 场景 A：Worker A 在上游扣费成功之后、tool-result 写回 PG 之前被 SIGKILL
+        // Scenario A: Worker A is SIGKILLed after upstream charge succeeds and before tool-result is written back to PG
         // =========================================================================
         const workerA1 = spawnWorkerProcess({
             KEPLER_URL: BASE_URL,
@@ -166,21 +166,21 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
         const sendA = await fetch(`${BASE_URL}/api/sessions/${sessA.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '请执行单工具扣费' }),
+            body: JSON.stringify({ text: 'Please execute single-tool-charge' }),
         })
         assert.equal(sendA.status, 202)
 
-        // 等待 Worker A 走到「上游已扣费、tool-result 尚未写回 PG」的临界点，立刻 SIGKILL！
+        // Wait until Worker A reaches the critical point (upstream charged, tool-result not yet written to PG), then SIGKILL immediately!
         await workerA1.waitFor('READY_TO_KILL:worker-A-crash1:tool-result')
-        assert.equal(hitsByOrder.get('ord-001'), 1, '强杀前上游计费应已执行 1 次')
+        assert.equal(hitsByOrder.get('ord-001'), 1, 'upstream billing should have executed once before hard kill')
         await workerA1.hardKill()
 
-        // 核对强杀瞬间的 PG 状态：只有 user(1) + assistant(2)，尚无 tool-result(3)，且 epoch=1
+        // Verify PG state at the moment of SIGKILL: only user(1) + assistant(2), no tool-result(3) yet, and epoch=1
         const midA = await (await fetch(`${BASE_URL}/api/sessions/${sessA.id}`)).json()
         assert.deepEqual(midA.events.map(e => [e.seq, e.type]), [[1, 'user'], [2, 'assistant']])
         assert.equal(midA.session.leaseEpoch, 1)
 
-        // 拉起健康接管进程 Worker B（无崩溃注入）
+        // Spawn healthy standby Worker B (no crash injection)
         const workerB = spawnWorkerProcess({
             KEPLER_URL: BASE_URL,
             KEPLER_WORKER_ID: 'worker-B-standby',
@@ -188,9 +188,9 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
         t.after(() => workerB.hardKill())
         await workerB.waitFor('WORKER_READY:worker-B-standby')
 
-        // 等待 2s 租约过期，Worker B 自动以 epoch=2 接管并完成任务
+        // Wait for the 2s lease to expire so Worker B takes over automatically at epoch=2 and finishes the task
         const doneA = await waitForSessionIdle(sessA.id, 5)
-        assert.equal(doneA.session.leaseEpoch, 2, '租约过期后应由 Worker B 以 epoch=2 接管')
+        assert.equal(doneA.session.leaseEpoch, 2, 'Worker B should take over at epoch=2 after lease expiration')
         assert.deepEqual(doneA.events.map(e => [e.seq, e.type]), [
             [1, 'user'],
             [2, 'assistant'],
@@ -198,18 +198,18 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
             [4, 'assistant'],
             [5, 'turn-ended'],
         ])
-        assert.match(doneA.events[3].text, /接管完成（worker-B-standby）/)
-        // 核心硬指标：尽管 Worker A 死在扣费与落盘之间，上游计费接口仍严格只执行了 1 次！
-        assert.equal(hitsByOrder.get('ord-001'), 1, '严禁重复扣费！Worker B 必须命中 MCP Gateway 幂等缓存')
+        assert.match(doneA.events[3].text, /Failover complete \(worker-B-standby\)/)
+        // Core invariant: even though Worker A crashed between billing and persistence, upstream billing executed strictly once!
+        assert.equal(hitsByOrder.get('ord-001'), 1, 'duplicate billing is forbidden; Worker B must hit the MCP Gateway idempotency cache')
 
-        // 审计表核对：同一工具先后留下 1 条 ok（Worker A）和 1 条 cached（Worker B）
+        // Audit table verification: the same tool has 1 ok entry (Worker A) and 1 cached entry (Worker B)
         const auditA = await (await fetch(`${BASE_URL}/api/v1/audit?sessionId=${sessA.id}`)).json()
         assert.deepEqual(auditA.entries.map(e => e.status), ['cached', 'ok'])
 
         // =========================================================================
-        // 场景 B：两步工具调用，第 1 个工具（沙箱 python_exec）落盘后 SIGKILL Worker A2
+        // Scenario B: two-step tool call; SIGKILL Worker A2 after 1st tool (sandbox python_exec) is persisted
         // =========================================================================
-        // 先让 Worker B 暂停不抢首单，由带崩溃注入的 Worker A2 先接任务
+        // Stop Worker B first so crash-injected Worker A2 acquires the initial task
         await workerB.hardKill()
 
         const workerA2 = spawnWorkerProcess({
@@ -229,11 +229,11 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
         const sendB = await fetch(`${BASE_URL}/api/sessions/${sessB.id}/messages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: '请执行两步任务' }),
+            body: JSON.stringify({ text: 'Please execute two-step-task' }),
         })
         assert.equal(sendB.status, 202)
 
-        // 等待第 1 个工具（python_exec）结果落盘、第 2 个工具（http_proxy）准备执行时强杀 Worker A2
+        // Wait until the 1st tool (python_exec) is persisted and the 2nd tool (http_proxy) is about to run, then hard kill Worker A2
         await workerA2.waitFor('READY_TO_KILL:worker-A-crash2:call-step2-bill')
         await workerA2.hardKill()
 
@@ -242,7 +242,7 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
         assert.equal(midB.events[2].content, '42')
         assert.equal(hitsByOrder.get('ord-002') ?? 0, 0)
 
-        // 拉起 Worker B2 接管：跳过已完成的 python_exec，只执行第 2 个工具 http_proxy 并完成
+        // Spawn Worker B2 to take over: skips the already completed python_exec and runs only the 2nd tool http_proxy
         const workerB2 = spawnWorkerProcess({
             KEPLER_URL: BASE_URL,
             KEPLER_WORKER_ID: 'worker-B2-standby',
@@ -260,14 +260,14 @@ describe('Kepler W4 Step 4 真实多 Worker 进程 kill -9 崩溃恢复与幂等
             [5, 'assistant'],
             [6, 'turn-ended'],
         ])
-        assert.match(doneB.events[4].text, /接管完成（worker-B2-standby）/)
+        assert.match(doneB.events[4].text, /Failover complete \(worker-B2-standby\)/)
         assert.equal(hitsByOrder.get('ord-002'), 1)
 
-        // 核对审计表：python_exec 仅执行 1 次（未被 Worker B2 重复执行），http_proxy 执行 1 次
+        // Audit table verification: python_exec ran only once (not re-executed by Worker B2), http_proxy ran once
         const auditB = await (await fetch(`${BASE_URL}/api/v1/audit?sessionId=${sessB.id}`)).json()
         const pyEntries = auditB.entries.filter(e => e.toolName === 'python_exec')
         const proxyEntries = auditB.entries.filter(e => e.toolName === 'http_proxy')
-        assert.equal(pyEntries.length, 1, '已落盘的 python_exec 不应被接管 Worker 重复执行')
+        assert.equal(pyEntries.length, 1, 'already persisted python_exec must not be re-executed by the takeover Worker')
         assert.equal(proxyEntries.length, 1)
     })
 })
