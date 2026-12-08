@@ -40,20 +40,20 @@ export class AgentLoop extends Service {
         this.config = { maxSteps: 8, ...config }
     }
 
-    // 提交新的用户输入并开始一个新 Turn
+    // Submit new user input and start a new turn
     async submit(session: Session, input: string, signal?: AbortSignal): Promise<TurnResult> {
         const turnId = crypto.randomUUID()
         await session.append({ type: 'user', text: input }, turnId)
         return this.resume(session, signal)
     }
 
-    // 兼容旧接口：提交输入并返回最终文本
+    // Legacy compatibility API: submit input and return final text
     async run(session: Session, input: string, signal?: AbortSignal): Promise<string> {
         const result = await this.submit(session, input, signal)
         return result.text
     }
 
-    // 从事件日志的当前位置恢复执行：支持断点续跑、失败重试和人工审批后继续。
+    // Resume execution from the current position of the event log: supports checkpoint recovery, retry on failure, and continuation after human approval.
     async resume(session: Session, signal?: AbortSignal): Promise<TurnResult> {
         const last = session.log.at(-1)
         if (!last) return { turnId: '', status: 'completed', text: '' }
@@ -64,7 +64,7 @@ export class AgentLoop extends Service {
             (event): event is Extract<SessionEvent, { type: 'assistant' }> => event.type === 'assistant',
         )
 
-        // 已经明确终结的 Turn 不再重复执行（failed 允许重试；approval-resolved 会落在 turn-ended(suspended) 之后）
+        // Do not re-run a turn that has already reached a terminal state (failed allows retry; approval-resolved appears after turn-ended(suspended))
         if (last.type === 'turn-ended' && last.status !== 'failed') {
             return { turnId, status: last.status, text: lastAssistant?.text ?? '' }
         }
@@ -73,11 +73,11 @@ export class AgentLoop extends Service {
         const { provider, model, maxSteps = 8 } = this.config
         this.ctx.emit('agent/status', session, 'busy')
         try {
-            // 1. 先检查最后一次 assistant 输出是否还有未完成的工具调用（断点恢复 / 审批恢复）
+            // 1. Check whether the latest assistant output still has pending tool calls (checkpoint recovery / approval resumption)
             if (lastAssistant) {
                 const afterAssistant = turnEvents.slice(turnEvents.lastIndexOf(lastAssistant) + 1)
                 if (!lastAssistant.toolCalls?.length) {
-                    // 崩溃发生在 assistant 已落盘、但 turn-ended 尚未写入的窗口
+                    // Crash occurred in the window after assistant was persisted but before turn-ended was written
                     await session.append({ type: 'turn-ended', status: 'completed' }, turnId)
                     return { turnId, status: 'completed', text: lastAssistant.text }
                 }
@@ -97,7 +97,7 @@ export class AgentLoop extends Service {
                 }
             }
 
-            // 2. 进入推理循环，从已完成的 LLM 步数之后继续
+            // 2. Enter the reasoning loop, continuing after the already completed LLM steps
             const completedSteps = turnEvents.filter(event => event.type === 'assistant').length
             for (let step = completedSteps + 1; step <= maxSteps; step++) {
                 signal?.throwIfAborted()
@@ -119,7 +119,7 @@ export class AgentLoop extends Service {
                 }
                 signal?.throwIfAborted()
 
-                // Write-Ahead：带 toolCalls 的 assistant 事件必须先持久化成功，再执行任何工具
+                // Write-Ahead: an assistant event with toolCalls must be persisted before executing any tools
                 await session.append({ type: 'assistant', text, toolCalls: calls.length ? calls : undefined }, turnId)
                 if (!calls.length) {
                     await session.append({ type: 'turn-ended', status: 'completed' }, turnId)
@@ -131,7 +131,7 @@ export class AgentLoop extends Service {
             }
 
             await session.append({ type: 'turn-ended', status: 'max-steps' }, turnId)
-            return { turnId, status: 'max-steps', text: '（达到最大步数，已停止）' }
+            return { turnId, status: 'max-steps', text: '(Stopped after reaching max steps)' }
         } catch (error) {
             if (signal?.aborted) {
                 await session.append({ type: 'turn-ended', status: 'cancelled' }, turnId).catch(() => {})
@@ -157,12 +157,12 @@ export class AgentLoop extends Service {
             signal?.throwIfAborted()
             const resolution = approvals.get(call.id)
             if (resolution && !resolution.approved) {
-                const reason = resolution.reason ? `：${resolution.reason}` : ''
+                const reason = resolution.reason ? `: ${resolution.reason}` : ''
                 await session.append({
                     type: 'tool-result',
                     toolCallId: call.id,
                     name: call.name,
-                    content: `审批未通过${reason}`,
+                    content: `Approval denied${reason}`,
                     isError: true,
                 }, turnId)
                 continue
@@ -175,7 +175,7 @@ export class AgentLoop extends Service {
             try {
                 args = JSON.parse(call.arguments || '{}')
             } catch {
-                // 参数不是有效 JSON 时传入空对象
+                // Pass an empty object when arguments are not valid JSON
             }
             this.ctx.emit('agent/tool-call', session, call)
             const result = await this.ctx.tools.execute({
