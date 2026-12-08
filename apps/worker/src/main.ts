@@ -1,11 +1,11 @@
-// Harness 托管模式无头入口：不启动本地网页，而是作为无状态 Worker 连接 keplerd。
+// Headless managed-mode entry point for Harness: does not start a local web UI; instead runs as a stateless Worker connected to keplerd.
 //
 //   npm run start:worker
 //
-// 环境变量：KEPLER_URL（默认 http://127.0.0.1:8080）、KEPLER_WORKER_ID、
-//           LLM_PROVIDER（openai|mock|deepseek）、
-//           OPENAI_BASE_URL / KEPLER_MOCKLLM_URL、OPENAI_API_KEY、OPENAI_MODEL、KEPLER_MOCKLLM_SCENARIO、
-//           DEEPSEEK_API_KEY、DEEPSEEK_BASE_URL、DEEPSEEK_MODEL
+// Environment variables: KEPLER_URL (default http://127.0.0.1:8080), KEPLER_WORKER_ID,
+//                        LLM_PROVIDER (openai|mock|deepseek),
+//                        OPENAI_BASE_URL / KEPLER_MOCKLLM_URL, OPENAI_API_KEY, OPENAI_MODEL, KEPLER_MOCKLLM_SCENARIO,
+//                        DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 import { Context } from '@deepseek-ai/cordis'
 import * as agentSpine from '@kepler/agent-spine'
@@ -22,7 +22,7 @@ const app = new Context()
 app.logger.exporter({
     export: ({ type, name, args }) => {
         const [format = '', ...rest] = args
-        const line = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${type.toUpperCase()} ${name}`
+        const line = `[${new Date().toLocaleTimeString('en-US', { hour12: false })}] ${type.toUpperCase()} ${name}`
         console[type === 'debug' ? 'log' : type](line, format, ...rest)
     },
 })
@@ -32,16 +32,16 @@ const openAIConfig = openai.openAIConfigFromEnv(env)
 const deepseekApiKey = env.DEEPSEEK_API_KEY?.trim()
 const activeProvider = openAIConfig ? (openAIConfig.provider ?? 'openai') : (deepseekApiKey ? 'deepseek' : undefined)
 
-// 1. 核心套件（与独立模式完全一致，内核代码一行不改）
+// 1. Core suite (identical to standalone mode, zero changes to kernel code)
 await app.plugin(agentSpine, {
     agent: activeProvider ? { provider: activeProvider } : {},
 })
 
-// 2. 模型适配器（支持通用 OpenAI 兼容 / Mock LLM 端点与 DeepSeek 预设）
+// 2. Model adapters (supports generic OpenAI-compatible / Mock LLM endpoints and DeepSeek preset)
 if (openAIConfig) {
     await app.plugin(openai, openAIConfig)
     app.logger('worker-app').info(
-        '已启用 OpenAI 兼容适配器：provider=%s, baseURL=%s, model=%s',
+        'Enabled OpenAI-compatible adapter: provider=%s, baseURL=%s, model=%s',
         openAIConfig.provider ?? 'openai',
         openAIConfig.baseURL,
         openAIConfig.model,
@@ -49,10 +49,10 @@ if (openAIConfig) {
 } else if (deepseekApiKey) {
     await app.plugin(deepseek, { apiKey: deepseekApiKey, baseURL: env.DEEPSEEK_BASE_URL, model: env.DEEPSEEK_MODEL })
 } else {
-    app.logger('worker-app').warn('未设置 OPENAI_BASE_URL / KEPLER_MOCKLLM_URL / DEEPSEEK_API_KEY，收到任务时将缺少模型适配器')
+    app.logger('worker-app').warn('OPENAI_BASE_URL / KEPLER_MOCKLLM_URL / DEEPSEEK_API_KEY is not set; model adapter will be unavailable when receiving tasks')
 }
 
-// 3. 托管模式插件：OpenTelemetry 追踪 + MCP 工具发现 + 远端持久化 + Worker 拉任务循环
+// 3. Managed-mode plugins: OpenTelemetry tracing + MCP tool discovery + remote persistence + Worker task polling loop
 await app.plugin(TelemetryOtel, {
     serviceName: env.KEPLER_OTEL_SERVICE_NAME ?? 'kepler-harness-worker',
     otlpEndpoint: env.KEPLER_OTLP_ENDPOINT,
@@ -67,7 +67,7 @@ await app.plugin(KeplerWorker, {
     capabilities: (env.KEPLER_CAPABILITIES ?? 'default').split(',').filter(Boolean),
 })
 
-app.logger('worker-app').info('Kepler Harness Worker 已启动，目标底座：%s', keplerUrl)
+app.logger('worker-app').info('Kepler Harness Worker started, target control plane: %s', keplerUrl)
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, async () => {
