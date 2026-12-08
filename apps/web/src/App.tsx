@@ -5,25 +5,25 @@ import { buildTimeline, formatArgs, toolState, type ToolState, type ToolView } f
 import { useSessionStream } from './useSessionStream.ts'
 
 const STATUS_TEXT: Record<SessionStatus, string> = {
-    idle: '空闲',
-    running: '运行中',
-    waiting_approval: '等待审批',
+    idle: 'Idle',
+    running: 'Running',
+    waiting_approval: 'Waiting for Approval',
 }
 
 const TURN_TEXT: Record<TurnStatus, string> = {
     completed: '',
-    'max-steps': '达到最大步数，已停止',
-    suspended: '已挂起，等待审批',
-    failed: '执行失败',
-    cancelled: '已取消',
+    'max-steps': 'Stopped after reaching max steps',
+    suspended: 'Suspended, waiting for approval',
+    failed: 'Execution failed',
+    cancelled: 'Cancelled',
 }
 
 const TOOL_TEXT: Record<ToolState, string> = {
-    pending: '执行中',
-    waiting: '等待审批',
-    denied: '已拒绝',
-    done: '完成',
-    error: '出错',
+    pending: 'Running',
+    waiting: 'Waiting for Approval',
+    denied: 'Denied',
+    done: 'Done',
+    error: 'Error',
 }
 
 function readHash() {
@@ -81,9 +81,9 @@ export function App() {
             <aside className="sidebar">
                 <div className="brand">
                     <strong>Kepler Harness</strong>
-                    <span>Harness Kernel · 本地模式</span>
+                    <span>Harness Kernel · Local Mode</span>
                 </div>
-                <button className="new" onClick={create}>＋ 新会话</button>
+                <button className="new" onClick={create}>+ New Session</button>
                 <nav>
                     {sessions.map(session => (
                         <a
@@ -91,7 +91,7 @@ export function App() {
                             href={`#/s/${session.id}`}
                             className={session.id === current ? 'active' : ''}
                         >
-                            <span className="title">{session.title || '新会话'}</span>
+                            <span className="title">{session.title || 'New Session'}</span>
                             {session.status !== 'idle' && <span className={`dot ${session.status}`} title={STATUS_TEXT[session.status]} />}
                         </a>
                     ))}
@@ -100,10 +100,10 @@ export function App() {
 
             <main>
                 <header className="topbar">
-                    <span>{sessions.find(session => session.id === current)?.title || (current ? '新会话' : '开始一个新会话')}</span>
+                    <span>{sessions.find(session => session.id === current)?.title || (current ? 'New Session' : 'Start a New Session')}</span>
                     {current && (
                         <span className={`badge ${stream.status}`}>
-                            {stream.connected ? STATUS_TEXT[stream.status] : '连接中…'}
+                            {stream.connected ? STATUS_TEXT[stream.status] : 'Connecting...'}
                         </span>
                     )}
                 </header>
@@ -137,7 +137,7 @@ function Conversation({ sessionId, stream, onAction }: {
     if (!sessionId) {
         return (
             <section className="conversation empty">
-                <p>输入问题开始对话，左侧可以切换或新建会话。</p>
+                <p>Enter a message to start a conversation, or switch/create sessions on the left.</p>
             </section>
         )
     }
@@ -162,16 +162,16 @@ function Conversation({ sessionId, stream, onAction }: {
                         if (item.status === 'completed' || item.status === 'suspended') return null
                         return (
                             <div key={item.key} className={`turn-ended ${item.status}`}>
-                                <span>{TURN_TEXT[item.status]}{item.error ? `：${item.error}` : ''}</span>
+                                <span>{TURN_TEXT[item.status]}{item.error ? `: ${item.error}` : ''}</span>
                                 {item.last && item.status === 'failed' && stream.status === 'idle' && (
-                                    <button onClick={() => onAction(() => api.resume(sessionId))}>重试</button>
+                                    <button onClick={() => onAction(() => api.resume(sessionId))}>Retry</button>
                                 )}
                             </div>
                         )
                 }
             })}
             {stream.draft?.text && <div className="msg assistant streaming">{stream.draft.text}</div>}
-            {stream.status === 'running' && !stream.draft?.text && <div className="thinking">思考中…</div>}
+            {stream.status === 'running' && !stream.draft?.text && <div className="thinking">Thinking...</div>}
             <div ref={bottom} />
         </section>
     )
@@ -194,14 +194,14 @@ function ToolCard({ tool, onResolve }: { tool: ToolView; onResolve: (approved: b
                 <div className="tool-body">
                     <pre>{formatArgs(tool.call.arguments)}</pre>
                     {tool.result && <pre className="result">{tool.result.content}</pre>}
-                    {tool.resolution?.reason && <p className="reason">审批意见：{tool.resolution.reason}</p>}
+                    {tool.resolution?.reason && <p className="reason">Approval note: {tool.resolution.reason}</p>}
                 </div>
             )}
             {state === 'waiting' && (
                 <div className="approval">
-                    <span>{tool.approval?.reason ?? '该工具需要人工审批'}</span>
-                    <button className="deny" onClick={() => onResolve(false)}>拒绝</button>
-                    <button className="approve" onClick={() => onResolve(true)}>批准</button>
+                    <span>{tool.approval?.reason ?? 'This tool requires human approval'}</span>
+                    <button className="deny" onClick={() => onResolve(false)}>Deny</button>
+                    <button className="approve" onClick={() => onResolve(true)}>Approve</button>
                 </div>
             )}
         </div>
@@ -237,14 +237,14 @@ function Composer({ busy, onSend, onCancel }: { busy: boolean; onSend: (text: st
                 ref={input}
                 rows={1}
                 value={text}
-                placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+                placeholder="Type a message, Enter to send, Shift+Enter for newline"
                 onChange={event => setText(event.target.value)}
                 onKeyDown={onKeyDown}
                 autoFocus
             />
             {busy
-                ? <button type="button" className="cancel" onClick={onCancel}>停止</button>
-                : <button type="submit" disabled={!text.trim()}>发送</button>}
+                ? <button type="button" className="cancel" onClick={onCancel}>Stop</button>
+                : <button type="submit" disabled={!text.trim()}>Send</button>}
         </form>
     )
 }
