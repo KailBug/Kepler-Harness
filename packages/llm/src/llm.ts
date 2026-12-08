@@ -1,4 +1,4 @@
-// 抽象的 LLM 服务。它自己不连任何模型，只定义消息长什么样和怎么调用
+// Abstract LLM service. It does not connect to any model directly; it only defines message shapes and invocation contracts.
 
 import {type Context, Service} from '@deepseek-ai/cordis'
 
@@ -19,7 +19,7 @@ declare module '@deepseek-ai/cordis' {
 export interface ToolCall {
     id: string
     name: string
-    // JSON 字符串
+    // JSON string
     arguments: string
 }
 
@@ -28,7 +28,7 @@ export type Message =
     | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
     | { role: 'tool'; content: string; toolCallId: string }
 
-//告诉模型有哪些工具可以用。parameters 是 JSON Schema
+// Describes available tools to the model. parameters is a JSON Schema.
 export interface ToolSchema {
     name: string
     description: string
@@ -46,7 +46,7 @@ export interface GenerateOptions {
     signal?: AbortSignal
 }
 
-// 适配器：把统一的调用翻译成某一家模型的 API
+// Adapter: translates unified invocations into a specific model provider's API
 export interface LlmAdapter {
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
@@ -58,7 +58,7 @@ export class LlmRuntime extends Service {
         super(ctx, 'llm')
     }
 
-    // 适配器插件调用它注册自己。返回撤销函数，适配器插件卸载时自动注销
+    // Adapter plugins call this to register themselves. Returns a dispose callback that unregisters automatically when the plugin unloads.
     registerAdapter(provider: string, adapter: LlmAdapter) {
         if (this.adapters.has(provider)) throw new Error(`llm provider "${provider}" already registered`)
         this.adapters.set(provider, adapter)
@@ -73,8 +73,8 @@ export class LlmRuntime extends Service {
         return [...this.adapters.keys()]
     }
 
-    //流式调用。外面包了一层 waterfall('llm/stream')：
-    //别的插件可以在这里加重试、日志、改写请求，不用改这里的代码。
+    // Streaming invocation wrapped in waterfall('llm/stream'):
+    // Other plugins can add retries, logging, or request rewriting here without modifying this code.
     stream(options: GenerateOptions & { provider?: string }): AsyncIterable<StreamChunk> {
         const provider = options.provider ?? this.providers()[0]
         const adapter = provider && this.adapters.get(provider)
