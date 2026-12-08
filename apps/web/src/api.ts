@@ -1,4 +1,4 @@
-// 用户面 API 客户端。只依赖 @kepler/protocol 的类型，换成 Kepler 的地址也能用。
+// User-plane API client. Depends only on @kepler/protocol types and also works when pointed at a Kepler endpoint.
 
 import type {
     CreateSessionResponse, ErrorResponse, GetSessionResponse, ListSessionsResponse,
