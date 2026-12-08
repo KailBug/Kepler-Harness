@@ -1,4 +1,4 @@
-// 订阅一个会话的事件流。状态完全由事件推导：events 按 seq 去重排序，delta 只是临时预览。
+// Subscribes to a session's event stream. State is derived purely from events: events are deduplicated and ordered by seq, while delta is a temporary preview.
 
 import { useEffect, useReducer } from 'react'
 import type { SessionEvent, SessionStatus, StreamFrames } from '@kepler/protocol'
@@ -7,7 +7,7 @@ import { api } from './api.ts'
 export interface StreamState {
     events: SessionEvent[]
     status: SessionStatus
-    // 当前 Turn 正在流式输出、还没落成 assistant 事件的文本
+    // Streaming text for the current turn that has not yet been persisted as an assistant event
     draft: { turnId: string; text: string } | null
     error: string | null
     connected: boolean
@@ -34,7 +34,7 @@ function reducer(state: StreamState, action: Action): StreamState {
         case 'event': {
             const { event } = action
             if (state.events.length && event.seq <= state.events.at(-1)!.seq) return state
-            // 模型的一步结束了：草稿由正式的 assistant 事件取代
+            // One model step finished: the draft is replaced by the persisted assistant event
             const draft = event.type === 'assistant' || event.type === 'turn-ended' ? null : state.draft
             const error = event.type === 'user' ? null : state.error
             return { ...state, events: [...state.events, event], draft, error }
@@ -55,7 +55,7 @@ export function useSessionStream(sessionId: string | null) {
     useEffect(() => {
         dispatch({ type: 'reset' })
         if (!sessionId) return
-        // EventSource 断线后会自动重连，并带上 Last-Event-ID，服务端据此补发
+        // EventSource automatically reconnects on disconnect with Last-Event-ID, allowing the server to replay missed events
         const source = new EventSource(api.eventsUrl(sessionId))
         const parse = <K extends keyof StreamFrames>(raw: MessageEvent) => JSON.parse(raw.data) as StreamFrames[K]
         source.onopen = () => dispatch({ type: 'open' })
