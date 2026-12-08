@@ -12,7 +12,7 @@ export interface Config {
 
 export const name = 'agent-spine'
 
-// 子插件都挂在当前作用域，卸载 spine 时 Cordis 会一并清理。
+// Child plugins are attached to the current scope so Cordis cleans them up together when spine is disposed.
 export async function apply(ctx: Context, config: Config = {}) {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SessionStore)
