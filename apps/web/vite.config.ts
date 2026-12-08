@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// 开发时前端跑在 5173，/api 代理到 Harness 的 webserver（默认 3000）
+// During development, frontend runs on 5173 and /api proxies to the Harness webserver (default 3000)
 export default defineConfig({
     plugins: [react()],
     server: {
