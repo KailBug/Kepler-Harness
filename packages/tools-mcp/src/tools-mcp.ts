@@ -1,7 +1,7 @@
-// MCP 工具桥接插件：依赖 @kepler/tools（非继承），通过官方 @modelcontextprotocol/sdk
-// 连接远端 MCP Gateway（Streamable HTTP），自动发现工具并注册到 ctx.tools。
-// 调用时通过 JSON-RPC _meta 透传 idempotencyKey / sessionId / turnId / toolCallId，
-// 并把网关声明的 requireApproval / destructiveHint 元数据映射到 Harness 的 HITL 审批挂起机制。
+// MCP tool bridge plugin: depends on @kepler/tools (composition, not inheritance) and uses the official @modelcontextprotocol/sdk
+// to connect to a remote MCP Gateway (Streamable HTTP), automatically discovering tools and registering them in ctx.tools.
+// Propagates idempotencyKey / sessionId / turnId / toolCallId via JSON-RPC _meta on invocation,
+// and maps gateway-declared requireApproval / destructiveHint metadata to Harness's HITL approval suspension mechanism.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -82,7 +82,7 @@ export class McpTools extends Service {
         return [...this.toolNames]
     }
 
-    // 重新从远端 MCP 服务端拉取工具清单并同步到 ctx.tools。
+    // Re-fetches the tool list from the remote MCP server and syncs it into ctx.tools.
     async refresh(): Promise<string[]> {
         if (!this.client) throw new Error('MCP client is not connected')
         const { tools } = await this.client.listTools()
