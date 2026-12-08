@@ -80,7 +80,7 @@ export const SessionStatusSchema = /*@__PURE__*/
   enumDesc(file_kepler_v1_events, 0);
 
 /**
- * 会话级运行状态（与 Harness @kepler/protocol 保持语义一致）
+ * Session-level runtime status (semantically aligned with Harness @kepler/protocol)
  *
  * @generated from enum kepler.v1.SessionStatus
  */
@@ -94,7 +94,7 @@ export const TurnStatusSchema = /*@__PURE__*/
   enumDesc(file_kepler_v1_events, 1);
 
 /**
- * 单个 Turn 的终结状态
+ * Terminal status of a single Turn
  *
  * @generated from enum kepler.v1.TurnStatus
  */
