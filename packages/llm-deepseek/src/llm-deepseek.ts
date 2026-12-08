@@ -27,7 +27,7 @@ export const DEEPSEEK_DEFAULTS = {
     capabilities: {
         streaming: true,
         toolCalling: true,
-        // Kepler 的工具调用历史只保存调用及结果，不保存 reasoning_content。
+        // Kepler's tool-call history stores only calls and results, without reasoning_content.
         disableThinkingOnTools: true,
         includeUsage: false,
         validateToolArguments: true,
