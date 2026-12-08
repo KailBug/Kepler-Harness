@@ -1,10 +1,10 @@
-// M2-W2-S5 跨仓端到端验收测试：
-// 真实 Go kepler-mockllm 二进制（加载 deploy/mockllm 剧本与故障注入）+ TS Kepler-Harness @kepler/llm-openai 通用适配器。
-// 覆盖：
-//   1. 多步工具调用剧本（mock-two-step-tools：python_exec -> http_proxy -> 汇总最终回答，流式 + 非流式双模式）与多轮对话（mock-multi-turn）
-//   2. 429 故障注入（X-Mock-Fault: 429, Times: 2, Retry-After）退避重试并完整跑通多步任务，同时校验 /metrics 故障计数
-//   3. 畸形 JSON（malformed_json）与截断工具入参（truncate_tool_args）故障下拦截坏参数、不误触副作用工具、优雅失败或重试恢复
-//   4. TelemetryOtel W3C traceparent 跨进程透传至 kepler-mockllm
+// M2-W2-S5 cross-repo end-to-end acceptance test:
+// Real Go kepler-mockllm binary (loading deploy/mockllm scenarios and fault injection) + TS Kepler-Harness @kepler/llm-openai generic adapter.
+// Covers:
+//   1. Multi-step tool-calling scenario (mock-two-step-tools: python_exec -> http_proxy -> summarized final answer, both streaming and non-streaming modes) and multi-turn conversation (mock-multi-turn)
+//   2. HTTP 429 fault injection (X-Mock-Fault: 429, Times: 2, Retry-After) backoff retry completing multi-step tasks, while verifying /metrics fault counters
+//   3. Malformed JSON (malformed_json) and truncated tool arguments (truncate_tool_args) faults intercepting bad args, avoiding side-effecting tools, failing gracefully or recovering on retry
+//   4. TelemetryOtel W3C traceparent cross-process propagation to kepler-mockllm
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -31,7 +31,7 @@ async function waitHealthy(url, timeoutMs = 10_000) {
             const res = await fetch(`${url}/healthz`)
             if (res.ok) return
         } catch {
-            // 等待 kepler-mockllm 启动
+            // Wait for kepler-mockllm to start
         }
         await new Promise(r => setTimeout(r, 80))
     }
@@ -42,7 +42,7 @@ async function createMockAgent(t, config) {
     const app = new Context()
     t.after(() => app.fiber.dispose())
     await app.plugin(agentSpine, {
-        persona: '你是 Kepler 跨仓联调助手。',
+        persona: 'You are the Kepler cross-repo integration assistant.',
         agent: { provider: config.provider ?? 'mock' },
     })
     await app.plugin(openai, {
@@ -58,7 +58,7 @@ function registerTwoStepTools(app) {
     const calls = []
     app.tools.register({
         name: 'python_exec',
-        description: '在沙箱中执行 Python 代码',
+        description: 'Execute Python code inside a sandbox',
         parameters: {
             type: 'object',
             properties: { code: { type: 'string' } },
@@ -72,7 +72,7 @@ function registerTwoStepTools(app) {
     })
     app.tools.register({
         name: 'http_proxy',
-        description: '通过凭证隔离代理发送 HTTP 请求',
+        description: 'Send HTTP requests through a credential-isolated proxy',
         parameters: {
             type: 'object',
             properties: {
@@ -95,10 +95,10 @@ function registerTwoStepTools(app) {
     return calls
 }
 
-describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => {
-    it('跑通多步工具调用、429 退避重试、畸形 JSON / 截断入参优雅失败与重试恢复', async t => {
-        assert.ok(existsSync(MOCKLLM_BIN), `未找到 kepler-mockllm 二进制：${MOCKLLM_BIN}`)
-        assert.ok(existsSync(SCENARIOS_DIR), `未找到剧本目录：${SCENARIOS_DIR}`)
+describe('Kepler M2-W2-S5 cross-repo Mock LLM + generic OpenAI adapter E2E', () => {
+    it('completes multi-step tool calls, 429 backoff retries, and graceful failure/recovery on malformed JSON and truncated args', async t => {
+        assert.ok(existsSync(MOCKLLM_BIN), `kepler-mockllm binary not found: ${MOCKLLM_BIN}`)
+        assert.ok(existsSync(SCENARIOS_DIR), `scenarios directory not found: ${SCENARIOS_DIR}`)
 
         const proc = spawn(MOCKLLM_BIN, [
             '-addr', MOCKLLM_ADDR,
@@ -115,7 +115,7 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         })
         await waitHealthy(BASE_URL)
 
-        // 检查模型列表已自动注册所有剧本模型
+        // Verify model list automatically registered all scenario models
         const modelsRes = await fetch(`${BASE_URL}/v1/models`)
         assert.equal(modelsRes.status, 200)
         const modelsJson = await modelsRes.json()
@@ -123,7 +123,7 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         assert.ok(modelIds.includes('mock-two-step-tools'), `expected mock-two-step-tools in ${modelIds}`)
         assert.ok(modelIds.includes('mock-multi-turn'), `expected mock-multi-turn in ${modelIds}`)
 
-        // 场景 1A：流式 SSE 跑通两步工具调用剧本（python_exec -> http_proxy -> 汇总答案）
+        // Scenario 1A: streaming SSE runs two-step tool scenario (python_exec -> http_proxy -> summarized answer)
         const streamApp = await createMockAgent(t, { model: 'mock-two-step-tools' })
         const exporter = new InMemorySpanExporter()
         await streamApp.plugin(TelemetryOtel, { serviceName: 'e2e-mockllm-worker', spanExporter: exporter })
@@ -137,34 +137,34 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
             `00-${traceId}-0011223344556677-01`,
             'e2e.two_step_tools',
             {},
-            () => streamApp.agentLoop.run(streamSession, '请帮我算 2+3 并执行扣款'),
+            () => streamApp.agentLoop.run(streamSession, 'Please compute 2+3 and execute charge'),
         )
-        assert.equal(streamReply, '全部完成！计算结果=5，代理返回=charged:5。')
+        assert.equal(streamReply, 'All done! Computed result=5, proxy returned=charged:5.')
         assert.equal(streamToolCalls.length, 2)
         assert.deepEqual(streamToolCalls.map(c => c.name), ['python_exec', 'http_proxy'])
-        assert.ok(streamChunks.join('').includes('全部完成！计算结果=5，代理返回=charged:5。'))
+        assert.ok(streamChunks.join('').includes('All done! Computed result=5, proxy returned=charged:5.'))
 
         const chatSpans = exporter.getFinishedSpans().filter(s => s.name === 'gen_ai.chat')
         assert.equal(chatSpans.length, 3, 'two-step-tools should emit 3 gen_ai.chat spans')
         assert.ok(chatSpans.every(s => s.spanContext().traceId === traceId))
 
-        // 场景 1B：非流式 JSON 模式（capabilities.streaming=false）同样跑通两步工具调用
+        // Scenario 1B: non-streaming JSON mode (capabilities.streaming=false) also completes two-step tool calls
         const nonStreamApp = await createMockAgent(t, {
             model: 'mock-two-step-tools',
             capabilities: { streaming: false },
         })
         const nonStreamToolCalls = registerTwoStepTools(nonStreamApp)
-        const nonStreamReply = await nonStreamApp.agentLoop.run(nonStreamApp.sessions.create(), '非流式执行')
-        assert.equal(nonStreamReply, '全部完成！计算结果=5，代理返回=charged:5。')
+        const nonStreamReply = await nonStreamApp.agentLoop.run(nonStreamApp.sessions.create(), 'non-streaming execution')
+        assert.equal(nonStreamReply, 'All done! Computed result=5, proxy returned=charged:5.')
         assert.equal(nonStreamToolCalls.length, 2)
 
-        // 场景 1C：多轮对话剧本（mock-multi-turn）无状态重放
+        // Scenario 1C: stateless replay of multi-turn conversation scenario (mock-multi-turn)
         const chatApp = await createMockAgent(t, { model: 'mock-multi-turn' })
         const chatSession = chatApp.sessions.create()
-        assert.equal(await chatApp.agentLoop.run(chatSession, '你好'), '第 1 轮已收到：你好。请继续提供下一步要求。')
-        assert.equal(await chatApp.agentLoop.run(chatSession, '补充细节'), '第 2 轮已确认：补充细节。还有什么需要补充的吗？')
+        assert.equal(await chatApp.agentLoop.run(chatSession, 'hello'), 'Turn 1 received: hello. Please provide the next requirement.')
+        assert.equal(await chatApp.agentLoop.run(chatSession, 'more details'), 'Turn 2 confirmed: more details. Anything else to add?')
 
-        // 场景 2：429 故障注入（Step 0 连续 2 次 429 + Retry-After）退避重试后跑通全部两步工具调用
+        // Scenario 2: 429 fault injection (2 consecutive 429s + Retry-After on Step 0) retries with backoff and completes both tool steps
         const retry429App = await createMockAgent(t, {
             model: 'mock-two-step-tools',
             headers: {
@@ -178,12 +178,12 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         })
         const retry429ToolCalls = registerTwoStepTools(retry429App)
         const retryStart = Date.now()
-        const retry429Reply = await retry429App.agentLoop.run(retry429App.sessions.create(), '带 429 故障重试')
-        assert.equal(retry429Reply, '全部完成！计算结果=5，代理返回=charged:5。')
+        const retry429Reply = await retry429App.agentLoop.run(retry429App.sessions.create(), 'retry with 429 fault')
+        assert.equal(retry429Reply, 'All done! Computed result=5, proxy returned=charged:5.')
         assert.equal(retry429ToolCalls.length, 2)
         assert.ok(Date.now() - retryStart >= 80, 'should honor two 50ms Retry-After waits')
 
-        // 场景 3A：持续畸形 JSON（malformed_json）-> 优雅失败，session 回归 idle 并落盘 turn-ended(failed)
+        // Scenario 3A: persistent malformed JSON -> graceful failure, session returns to idle and persists turn-ended(failed)
         const malformedApp = await createMockAgent(t, {
             model: 'mock-two-step-tools',
             headers: { 'X-Mock-Fault': 'malformed_json' },
@@ -194,7 +194,7 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         const statuses = []
         malformedApp.on('agent/status', (_, status) => statuses.push(status))
         await assert.rejects(
-            malformedApp.agentLoop.run(malformedSession, '触发畸形 JSON'),
+            malformedApp.agentLoop.run(malformedSession, 'trigger malformed JSON'),
             err => err instanceof openai.LlmProtocolError && err.code === 'malformed_json',
         )
         assert.equal(malformedCalls.length, 0)
@@ -202,7 +202,7 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         assert.equal(malformedSession.log.at(-1).status, 'failed')
         assert.deepEqual(statuses, ['busy', 'idle'])
 
-        // 场景 3B：瞬时畸形 JSON（Times=1）开启 retryOnProtocolError 后自动恢复并跑通任务
+        // Scenario 3B: transient malformed JSON (Times=1) recovers automatically when retryOnProtocolError is enabled
         const malformedRetryApp = await createMockAgent(t, {
             model: 'mock-two-step-tools',
             headers: {
@@ -214,11 +214,11 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
             retry: { maxRetries: 1, baseDelayMs: 20, retryOnProtocolError: true, jitterRatio: 0 },
         })
         const malformedRetryCalls = registerTwoStepTools(malformedRetryApp)
-        const malformedRetryReply = await malformedRetryApp.agentLoop.run(malformedRetryApp.sessions.create(), '瞬时畸形 JSON 重试')
-        assert.equal(malformedRetryReply, '全部完成！计算结果=5，代理返回=charged:5。')
+        const malformedRetryReply = await malformedRetryApp.agentLoop.run(malformedRetryApp.sessions.create(), 'retry transient malformed JSON')
+        assert.equal(malformedRetryReply, 'All done! Computed result=5, proxy returned=charged:5.')
         assert.equal(malformedRetryCalls.length, 2)
 
-        // 场景 3C：截断工具入参（truncate_tool_args）-> 校验拦截，绝不拿残缺参数执行副作用工具，优雅失败
+        // Scenario 3C: truncated tool arguments (truncate_tool_args) -> intercepted by validation, never executes side-effecting tools, fails gracefully
         const truncApp = await createMockAgent(t, {
             model: 'mock-two-step-tools',
             headers: {
@@ -230,14 +230,14 @@ describe('Kepler M2-W2-S5 跨仓 Mock LLM + 通用 OpenAI 适配器 E2E', () => 
         const truncCalls = registerTwoStepTools(truncApp)
         const truncSession = truncApp.sessions.create()
         await assert.rejects(
-            truncApp.agentLoop.run(truncSession, '触发截断工具入参'),
+            truncApp.agentLoop.run(truncSession, 'trigger truncated tool args'),
             err => err instanceof openai.LlmProtocolError && err.code === 'malformed_tool_args',
         )
         assert.equal(truncCalls.length, 0, 'truncated tool arguments must never invoke python_exec or http_proxy')
         assert.equal(truncSession.log.at(-1).type, 'turn-ended')
         assert.equal(truncSession.log.at(-1).status, 'failed')
 
-        // 场景 4：校验 Prometheus /metrics 记录到了所有注入的故障计数
+        // Scenario 4: verify Prometheus /metrics recorded all injected fault counts
         const metricsRes = await fetch(`${BASE_URL}/metrics`)
         assert.equal(metricsRes.status, 200)
         const metricsText = await metricsRes.text()
