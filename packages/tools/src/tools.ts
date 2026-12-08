@@ -1,4 +1,4 @@
-// 工具注册表与执行管道：pre-execute（拦截/审批挂起）-> execute -> post-execute。
+// Tool registry and execution pipeline: pre-execute (interception / approval suspension) -> execute -> post-execute.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import type { ToolSchema } from '@kepler/llm'
@@ -9,14 +9,14 @@ export interface ToolExecution {
     sessionId?: string
     toolCallId?: string
     turnId?: string
-    // 人工审批通过后恢复执行时为 true，策略插件可据此放行
+    // True when resuming execution after human approval; policy plugins can allow execution based on this
     approved?: boolean
-    // 取消信号：由 AgentLoop / KeplerWorker 透传，供本地工具与 MCP 远端工具及时中止
+    // Cancellation signal propagated from AgentLoop / KeplerWorker so local and remote MCP tools can abort promptly
     signal?: AbortSignal
 }
 
 export interface ToolDefinition extends ToolSchema {
-    // 为 true 时，默认在 pre-execute 阶段挂起等待人工审批
+    // When true, suspends in pre-execute by default to wait for human approval
     requireApproval?: boolean
     execute(args: any, exec: ToolExecution): string | Promise<string>
 }
@@ -24,7 +24,7 @@ export interface ToolDefinition extends ToolSchema {
 export interface ToolResult {
     content: string
     isError?: boolean
-    // pre-execute 返回 suspend 时为 true，表示尚未执行、等待人工审批
+    // True when pre-execute returns suspend, meaning execution has not happened yet and awaits human approval
     suspended?: boolean
     reason?: string
 }
@@ -57,7 +57,7 @@ export class ToolRuntime extends Service {
         super(ctx, 'tools')
     }
 
-    // 返回的撤销函数可以交给 ctx.effect，在提供工具的插件卸载时调用。
+    // The returned dispose callback can be passed to ctx.effect so it runs when the tool provider plugin unloads.
     register(tool: ToolDefinition) {
         const name = tool.name
         if (this.tools.has(name)) throw new Error(`tool "${name}" already registered`)
@@ -83,7 +83,7 @@ export class ToolRuntime extends Service {
         const tool = this.tools.get(exec.name)
         const decision = await this.ctx.waterfall('tools/pre-execute', exec, (): ToolDecision => {
             if (tool?.requireApproval && !exec.approved) {
-                return { suspend: true, reason: `工具 ${exec.name} 需要人工审批` }
+                return { suspend: true, reason: `Tool ${exec.name} requires human approval` }
             }
             return { allow: true }
         })
@@ -93,17 +93,17 @@ export class ToolRuntime extends Service {
 
         let result: ToolResult
         if (!decision.allow) {
-            result = { content: `已拦截：${decision.reason ?? '不允许调用'} ${exec.name}`, isError: true }
+            result = { content: `Blocked: ${decision.reason ?? 'invocation not allowed'} ${exec.name}`, isError: true }
         } else {
             result = await this.ctx.waterfall('tools/execute', exec, async () => {
                 exec.signal?.throwIfAborted()
-                if (!tool) return { content: `没有这个工具：${exec.name}`, isError: true }
+                if (!tool) return { content: `Unknown tool: ${exec.name}`, isError: true }
                 try {
                     return { content: await tool.execute(exec.args, exec) }
                 } catch (error) {
                     if (exec.signal?.aborted) throw error
                     const message = error instanceof Error ? error.message : String(error)
-                    return { content: `工具出错：${message}`, isError: true }
+                    return { content: `Tool error: ${message}`, isError: true }
                 }
             })
         }
