@@ -1,6 +1,6 @@
-// Kepler 托管模式 Worker 插件：
-// 主动从 keplerd 拉取任务 -> 恢复 Session -> 绑定租约并定时续约 -> 驱动 AgentLoop.resume -> 回报任务终态。
-// 全程不修改 Harness 内核代码，只通过插件组合完成从“独立模式”到“被 Kepler 托管”的切换。
+// Managed-mode Worker plugin for Kepler:
+// Actively pulls tasks from keplerd -> restores Session -> binds and periodically renews lease -> drives AgentLoop.resume -> reports terminal task state.
+// Requires zero changes to the Harness kernel; switches from "standalone mode" to "Kepler-managed mode" purely through plugin composition.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
 import { Code, ConnectError } from '@connectrpc/connect'
@@ -15,13 +15,13 @@ export interface Config {
     runtime?: string
     version?: string
     capabilities?: string[]
-    // 长轮询等待时长（毫秒）
+    // Long-polling wait duration (milliseconds)
     waitTimeoutMs?: number
-    // 租约续期间隔（毫秒）
+    // Lease renewal interval (milliseconds)
     renewIntervalMs?: number
-    // 轮询出错后的退避时长（毫秒）
+    // Backoff duration after a polling error (milliseconds)
     errorBackoffMs?: number
-    // 为 false 时不自动启动后台轮询循环（单测可直接调用 ctx.worker.runOnce()）
+    // When false, does not automatically start the background polling loop (unit tests can call ctx.worker.runOnce() directly)
     autoStart?: boolean
 }
 
@@ -111,7 +111,7 @@ export class KeplerWorker extends Service {
         return cancelIds
     }
 
-    // 拉取并执行单个任务；没有任务返回 false，执行了一个任务返回 true。
+    // Pulls and executes a single task; returns false if no task is available, or true after executing one.
     async runOnce(signal?: AbortSignal): Promise<boolean> {
         const resp = await this.client.acquireTask({
             workerId: this.workerId,
