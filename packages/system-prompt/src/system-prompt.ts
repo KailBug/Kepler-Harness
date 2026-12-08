@@ -1,4 +1,4 @@
-// 系统提示词不是一个写死的字符串，是由多个插件各自贡献一部分拼起来的，build后形成最后的系统提示词。
+// System prompt is not a hardcoded string; multiple plugins each contribute sections that build() combines into the final prompt.
 
 import {type Context, Service} from '@deepseek-ai/cordis'
 
@@ -9,13 +9,13 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export interface Config {
-    //人设配置
+    // Persona configuration
     persona?: string
 }
 
 export interface PromptSection {
     id: string
-    //越小越靠前
+    // Lower values appear earlier
     order: number
     render(): string | undefined
 }
@@ -25,16 +25,16 @@ export class SystemPrompt extends Service {
 
     constructor(ctx: Context, config: Config = {}) {
         super(ctx, 'systemPrompt')
-        const persona = config.persona ?? '你是一个 AI 助手。你的名字叫Kepler。需要时调用工具获取信息。'
+        const persona = config.persona ?? 'You are an AI assistant. Your name is Kepler. Call tools when needed to obtain information.'
         ctx.effect(() => this.section({id: 'persona', order: 0, render: () => persona}))
     }
-    //其他插件调用它贡献一段提示词。返回撤销函数。
+    // Other plugins call this to contribute a prompt section. Returns a dispose callback.
     section(section: PromptSection) {
         this.sections.set(section.id, section)
         return () => this.sections.delete(section.id)
     }
 
-    //构建提示词
+    // Build the full system prompt
     build() {
         return [...this.sections.values()]
             .sort((a, b) => a.order - b.order)
