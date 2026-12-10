@@ -137,6 +137,9 @@ export class AgentLoop extends Service {
                 await session.append({ type: 'turn-ended', status: 'cancelled' }, turnId).catch(() => {})
                 return { turnId, status: 'cancelled', text: '' }
             }
+            if (error instanceof Error && (error as Error & { retryable?: boolean }).retryable) {
+                throw error
+            }
             const message = error instanceof Error ? error.message : String(error)
             await session.append({ type: 'turn-ended', status: 'failed', error: message }, turnId).catch(() => {})
             throw error
