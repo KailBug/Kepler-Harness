@@ -121,14 +121,15 @@ export class McpTools extends Service {
                     if (traceparent) metaPayload.traceparent = traceparent
 
                     exec.signal?.throwIfAborted()
-                    const result = await this.client.callTool(
+                    const result = await callToolWithRetry(
+                        this.client,
                         {
                             name: remote.name,
                             arguments: (args && typeof args === 'object' && !Array.isArray(args)) ? args : {},
                             ...(Object.keys(metaPayload).length ? { _meta: metaPayload } : {}),
                         },
-                        undefined,
-                        exec.signal ? { signal: exec.signal } : undefined,
+                        exec.signal,
+                        Boolean(idempotencyKey),
                     )
                     exec.signal?.throwIfAborted()
 
@@ -150,6 +151,87 @@ export class McpTools extends Service {
         this.unregisterFns = []
         this.toolNames = []
     }
+}
+
+function isTransientMcpError(err: unknown): boolean {
+    const code = (err as { code?: number } | null)?.code
+    if (code === 409 || code === 502 || code === 503 || code === 504 || code === -32001) {
+        return true
+    }
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+    return msg.includes('already in progress') ||
+        msg.includes('-32001') ||
+        msg.includes('error posting to endpoint') ||
+        msg.includes('temporarily unavailable') ||
+        msg.includes('fetch failed') ||
+        msg.includes('econnrefused') ||
+        msg.includes('econnreset') ||
+        msg.includes('socket hang up') ||
+        msg.includes('57p01') ||
+        msg.includes('terminating connection') ||
+        msg.includes('conn closed') ||
+        msg.includes('connection closed') ||
+        msg.includes('unexpected eof') ||
+        msg.includes('broken pipe') ||
+        msg.includes('http 502') ||
+        msg.includes('http 503') ||
+        msg.includes('http 504')
+}
+
+function isStaleEpochMcpError(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+    return msg.includes('-32002') || msg.includes('stale lease epoch')
+}
+
+async function callToolWithRetry(
+    client: Client,
+    params: { name: string; arguments: Record<string, unknown>; _meta?: Record<string, unknown> },
+    signal: AbortSignal | undefined,
+    hasIdempotencyKey: boolean,
+): Promise<Record<string, unknown>> {
+    const maxAttempts = hasIdempotencyKey ? 8 : 1
+    let lastErr: unknown
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        signal?.throwIfAborted()
+        try {
+            return await client.callTool(
+                params,
+                undefined,
+                signal ? { signal } : undefined,
+            ) as Record<string, unknown>
+        } catch (err) {
+            if (signal?.aborted) throw err
+            lastErr = err
+            if (isStaleEpochMcpError(err)) {
+                const fatal = err instanceof Error ? err : new Error(String(err))
+                ;(fatal as Error & { fatal?: boolean; retryable?: boolean }).fatal = true
+                ;(fatal as Error & { fatal?: boolean; retryable?: boolean }).retryable = true
+                throw fatal
+            }
+            if (!isTransientMcpError(err)) {
+                throw err
+            }
+            if (attempt + 1 >= maxAttempts) {
+                const fatal = err instanceof Error ? err : new Error(String(err))
+                ;(fatal as Error & { fatal?: boolean; retryable?: boolean }).fatal = true
+                ;(fatal as Error & { fatal?: boolean; retryable?: boolean }).retryable = true
+                throw fatal
+            }
+            const delayMs = Math.min(1000, 100 * Math.pow(2, attempt))
+            await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    signal?.removeEventListener('abort', onAbort)
+                    resolve()
+                }, delayMs)
+                const onAbort = () => {
+                    clearTimeout(timer)
+                    reject(signal?.reason ?? new Error('aborted'))
+                }
+                signal?.addEventListener('abort', onAbort, { once: true })
+            })
+        }
+    }
+    throw lastErr
 }
 
 function extractToolText(result: Record<string, unknown>): string {
