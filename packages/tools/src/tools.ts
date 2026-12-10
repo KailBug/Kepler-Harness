@@ -102,6 +102,7 @@ export class ToolRuntime extends Service {
                     return { content: await tool.execute(exec.args, exec) }
                 } catch (error) {
                     if (exec.signal?.aborted) throw error
+                    if (error instanceof Error && (error as Error & { fatal?: boolean }).fatal) throw error
                     const message = error instanceof Error ? error.message : String(error)
                     return { content: `Tool error: ${message}`, isError: true }
                 }
