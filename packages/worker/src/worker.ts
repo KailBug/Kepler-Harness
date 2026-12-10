@@ -39,6 +39,52 @@ function isTaskCancelledError(error: unknown): boolean {
     return error instanceof ConnectError && error.code === Code.Canceled
 }
 
+function isRetryableTaskError(error: unknown): boolean {
+    if (error instanceof Error && (error as Error & { retryable?: boolean }).retryable) {
+        return true
+    }
+    if (error instanceof ConnectError) {
+        if (
+            error.code === Code.Unavailable ||
+            error.code === Code.DeadlineExceeded ||
+            error.code === Code.ResourceExhausted ||
+            error.code === Code.Unknown
+        ) {
+            return true
+        }
+        if (error.code !== Code.Internal) {
+            return false
+        }
+    }
+    const name = error instanceof Error ? error.name : ''
+    if (name === 'LlmProtocolError') return true
+    if (name === 'LlmApiError') {
+        const status = (error as { status?: number }).status ?? 0
+        return status === 429 || (status >= 500 && status <= 599)
+    }
+    const code = (error as { code?: number } | null)?.code
+    if (code === 409 || code === 502 || code === 503 || code === 504 || code === -32001 || code === -32002) {
+        return true
+    }
+    const msg = (error instanceof Error ? error.message : String(error)).toLowerCase()
+    return msg.includes('fetch failed') ||
+        msg.includes('econnrefused') ||
+        msg.includes('econnreset') ||
+        msg.includes('socket hang up') ||
+        msg.includes('error posting to endpoint') ||
+        msg.includes('temporarily unavailable') ||
+        msg.includes('57p01') ||
+        msg.includes('terminating connection') ||
+        msg.includes('conn closed') ||
+        msg.includes('connection closed') ||
+        msg.includes('unexpected eof') ||
+        msg.includes('429') ||
+        msg.includes('rate limit') ||
+        msg.includes('already in progress') ||
+        msg.includes('stale lease epoch') ||
+        msg.includes('-32002')
+}
+
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
     if (signal.aborted) return resolve()
     const timer = setTimeout(resolve, ms)
@@ -47,6 +93,23 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
         resolve()
     }, { once: true })
 })
+
+async function retryTransientRpc<T>(fn: () => Promise<T>, signal: AbortSignal, maxAttempts = 5): Promise<T> {
+    let lastErr: unknown
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            return await fn()
+        } catch (error) {
+            lastErr = error
+            if (signal.aborted || isStaleEpochError(error) || isTaskCancelledError(error) || !isRetryableTaskError(error)) {
+                throw error
+            }
+            if (attempt + 1 >= maxAttempts) throw error
+            await sleep(Math.min(800, 50 * Math.pow(2, attempt)), signal)
+        }
+    }
+    throw lastErr
+}
 
 export class KeplerWorker extends Service {
     static inject = ['agentLoop', 'sessions', 'remoteSession']
@@ -183,12 +246,12 @@ export class KeplerWorker extends Service {
 
             if (result.status === 'suspended') {
                 const pending = session.pendingApprovals().at(-1)
-                await this.client.suspendTask({
+                await retryTransientRpc(() => this.client.suspendTask({
                     taskId: task.taskId,
                     leaseId,
                     epoch,
                     reason: pending?.reason ?? 'waiting for approval',
-                })
+                }), taskAbort.signal)
             } else if (result.status === 'cancelled') {
                 await this.client.failTask({
                     taskId: task.taskId,
@@ -198,7 +261,7 @@ export class KeplerWorker extends Service {
                     retryable: Boolean(parentSignal?.aborted),
                 }).catch(() => {})
             } else {
-                await this.client.completeTask({ taskId: task.taskId, leaseId, epoch })
+                await retryTransientRpc(() => this.client.completeTask({ taskId: task.taskId, leaseId, epoch }), taskAbort.signal)
             }
         }
 
@@ -225,13 +288,14 @@ export class KeplerWorker extends Service {
                 return
             }
             const message = error instanceof Error ? error.message : String(error)
-            logger.warn('task %s failed: %s', task.taskId, message)
+            const retryable = isRetryableTaskError(error)
+            logger.warn('task %s failed (retryable=%s): %s', task.taskId, String(retryable), message)
             await this.client.failTask({
                 taskId: task.taskId,
                 leaseId,
                 epoch,
                 error: message,
-                retryable: false,
+                retryable,
             }).catch(() => {})
         } finally {
             this.activeTasks--
