@@ -13,6 +13,8 @@ export type WorkerRpcClient = Client<typeof WorkerService>
 export interface LeaseBinding {
     leaseId: string
     epoch: bigint
+    agentId?: string
+    tenant?: string
 }
 
 export interface Config {
