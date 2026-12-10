@@ -59,7 +59,20 @@ await app.plugin(TelemetryOtel, {
 })
 if (env.KEPLER_MCP_ENABLED !== 'false') {
     const mcpUrl = env.KEPLER_MCP_URL ?? `${keplerUrl.replace(/\/+$/, '')}/mcp`
-    await app.plugin(McpTools, { url: mcpUrl })
+    const mcpHeaders: Record<string, string> = {}
+    if (env.KEPLER_MCP_TOKEN?.trim()) {
+        mcpHeaders['Authorization'] = `Bearer ${env.KEPLER_MCP_TOKEN.trim()}`
+    }
+    if (env.KEPLER_TENANT_ID?.trim()) {
+        mcpHeaders['X-Kepler-Tenant'] = env.KEPLER_TENANT_ID.trim()
+    }
+    if (env.KEPLER_AGENT_ID?.trim()) {
+        mcpHeaders['X-Kepler-Agent-Id'] = env.KEPLER_AGENT_ID.trim()
+    }
+    await app.plugin(McpTools, {
+        url: mcpUrl,
+        ...(Object.keys(mcpHeaders).length ? { headers: mcpHeaders } : {}),
+    })
 }
 await app.plugin(RemoteSessionStore, { baseUrl: keplerUrl, strict: true })
 await app.plugin(KeplerWorker, {
