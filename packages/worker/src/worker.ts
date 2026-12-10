@@ -132,7 +132,11 @@ export class KeplerWorker extends Service {
         const onParentAbort = () => taskAbort.abort(parentSignal?.reason)
         parentSignal?.addEventListener('abort', onParentAbort, { once: true })
 
-        const unbindLease = this.ctx.remoteSession.bindLease(task.sessionId, { leaseId, epoch })
+        const unbindLease = this.ctx.remoteSession.bindLease(task.sessionId, {
+            leaseId,
+            epoch,
+            agentId: task.agentId || undefined,
+        })
         let leaseLost = false
         let cancelledByServer = false
         const triggerServerCancel = (reason: unknown) => {
