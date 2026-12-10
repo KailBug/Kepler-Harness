@@ -2,7 +2,7 @@
 // writing events to Kepler via Connect-RPC AppendEvents (with leaseId + epoch) before committing to local memory or executing any tools.
 
 import { type Context, Service } from '@deepseek-ai/cordis'
-import { createClient, type Client } from '@connectrpc/connect'
+import { Code, ConnectError, createClient, type Client } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-node'
 import { WorkerService } from '@kepler/protocol/connect'
 import type {} from '@kepler/session'
@@ -65,15 +65,12 @@ export class RemoteSessionStore extends Service {
                 return next()
             }
             const traceparent = (this.ctx.get('telemetry') as any)?.currentTraceparent?.()
-            const response = await this.client.appendEvents(
-                {
-                    sessionId: session.id,
-                    leaseId: lease.leaseId,
-                    epoch: lease.epoch,
-                    events: [toProtoEvent(event)],
-                },
-                traceparent ? { headers: { traceparent } } : undefined,
-            )
+            const response = await appendWithRetry(this.client, {
+                sessionId: session.id,
+                leaseId: lease.leaseId,
+                epoch: lease.epoch,
+                events: [toProtoEvent(event)],
+            }, traceparent ? { headers: { traceparent } } : undefined)
             event.seq = Number(response.lastSeq)
             return next()
         })
@@ -94,6 +91,62 @@ export class RemoteSessionStore extends Service {
     getLease(sessionId: string): LeaseBinding | undefined {
         return this.leases.get(sessionId)
     }
+}
+
+function isTransientAppendError(error: unknown): boolean {
+    if (error instanceof ConnectError) {
+        if (
+            error.code === Code.Unavailable ||
+            error.code === Code.DeadlineExceeded ||
+            error.code === Code.ResourceExhausted ||
+            error.code === Code.Unknown
+        ) {
+            return true
+        }
+        if (error.code !== Code.Internal) return false
+    }
+    const msg = (error instanceof Error ? error.message : String(error)).toLowerCase()
+    return msg.includes('57p01') ||
+        msg.includes('57p02') ||
+        msg.includes('57p03') ||
+        msg.includes('terminating connection') ||
+        msg.includes('conn closed') ||
+        msg.includes('connection closed') ||
+        msg.includes('unexpected eof') ||
+        msg.includes('broken pipe') ||
+        msg.includes('econnreset') ||
+        msg.includes('econnrefused') ||
+        msg.includes('socket hang up') ||
+        msg.includes('fetch failed') ||
+        msg.includes('wsarecv') ||
+        msg.includes('wsasend')
+}
+
+async function appendWithRetry(
+    client: WorkerRpcClient,
+    req: Parameters<WorkerRpcClient['appendEvents']>[0],
+    options: Parameters<WorkerRpcClient['appendEvents']>[1],
+) {
+    const maxAttempts = 5
+    let lastErr: unknown
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            return await client.appendEvents(req, options)
+        } catch (error) {
+            lastErr = error
+            if (!isTransientAppendError(error)) {
+                throw error
+            }
+            if (attempt + 1 >= maxAttempts) {
+                const retryErr = error instanceof Error ? error : new Error(String(error))
+                ;(retryErr as Error & { retryable?: boolean }).retryable = true
+                throw retryErr
+            }
+            const delayMs = Math.min(800, 50 * Math.pow(2, attempt))
+            await new Promise(resolve => setTimeout(resolve, delayMs))
+        }
+    }
+    throw lastErr
 }
 
 export default RemoteSessionStore
